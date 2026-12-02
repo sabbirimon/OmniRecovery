@@ -39,7 +39,21 @@ jobs:
           if ($LASTEXITCODE) { throw 'CLI failed' }
           python -m pip install playwright
           if ($LASTEXITCODE) { throw 'Test dependency unavailable' }
-          $process = Start-Process $app -PassThru
+          $id = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $keys = @("HKCU:/Software/Microsoft/EdgeUpdate/Clients/$id", "HKLM:/Software/WOW6432Node/Microsoft/EdgeUpdate/Clients/$id", "HKLM:/Software/Microsoft/EdgeUpdate/Clients/$id")
+          if (!($keys | ForEach-Object { Get-ItemPropertyValue $_ -Name pv -ErrorAction SilentlyContinue } | Where-Object { $_ -and $_ -ne '0.0.0.0' })) {
+            $runtime = Join-Path $root 'runtime/MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+            if ((Get-AuthenticodeSignature $runtime).Status -ne 'Valid') { throw 'Unverified bundled WebView2 installer' }
+            $installation = Start-Process $runtime -ArgumentList '/silent','/install' -Wait -PassThru
+            Write-Host "Bundled WebView2 installation returned $($installation.ExitCode)"
+          }
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'artwork-webview'
+          $process = Start-Process $app -WorkingDirectory $root -PassThru
+          Start-Sleep -Seconds 5
+          $process.Refresh()
+          if ($process.HasExited) { throw "Desktop exited at startup: $($process.ExitCode)" }
+          Write-Host "Desktop window: $($process.MainWindowTitle)"
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object ProcessName,Id
           try {
             python desktop/tests/device-art.py
             if ($LASTEXITCODE) { throw 'Packaged artwork check failed' }
