@@ -21,7 +21,7 @@ pub enum Transport {
     Camera,
 }
 
-#[derive(Clone, Copy, Debug, Default, serde::Deserialize, ValueEnum)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum AndroidScope {
     #[default]
@@ -63,7 +63,7 @@ pub struct AcquisitionReport {
     pub engine_version: &'static str,
     pub acquisition: &'static str,
     pub source: String,
-    pub scope: &'static str,
+    pub scope: String,
     pub started_unix_ms: u64,
     pub completed_unix_ms: u64,
     pub bytes: u64,
@@ -79,6 +79,22 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 pub(crate) fn find_helper(program: &str) -> io::Result<PathBuf> {
+    helper_candidates(program)
+        .next()
+        .ok_or_else(|| {
+            let filename = if cfg!(windows) { format!("{program}.exe") } else { program.into() };
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                match (cfg!(windows), program) {
+                    (true, "adb" | "fastboot") => format!("Extract Android SDK Platform-Tools beside OmniRecovery in the platform-tools folder. It must contain {filename}."),
+                    (true, "scrcpy") => "Extract the Windows scrcpy package into a scrcpy folder beside OmniRecovery.".into(),
+                    _ => format!("Install the required helper {program} and add it to PATH."),
+                },
+            )
+        })
+}
+
+pub(crate) fn helper_candidates(program: &str) -> impl Iterator<Item = PathBuf> {
     let filename = if cfg!(windows) {
         format!("{program}.exe")
     } else {
@@ -101,6 +117,36 @@ pub(crate) fn find_helper(program: &str) -> io::Result<PathBuf> {
             .map(PathBuf::from),
         );
     }
+    if cfg!(target_os = "macos")
+        && matches!(program, "foremost" | "scalpel")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        directories.push(
+            PathBuf::from(home)
+                .join("Library/Application Support/OmniRecovery/OmniRecovery-carvers/bin"),
+        );
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(contents) = executable.parent().and_then(Path::parent)
+        && contents.file_name().is_some_and(|name| name == "Contents")
+    {
+        let resources = contents.join("Resources");
+        match program {
+            "adb" | "scrcpy" | "omnirecovery-afc" => directories.insert(0, resources.join("device-tools")),
+            "foremost" | "scalpel" => directories.insert(0, resources.join("OmniRecovery-carvers/bin")),
+            _ => {}
+        }
+    }
+    if cfg!(target_os = "macos") && program == "tshark" {
+        directories.push("/Applications/Wireshark.app/Contents/MacOS".into());
+    }
+    if cfg!(target_os = "macos")
+        && matches!(program, "photorec" | "testdisk")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        directories.push(PathBuf::from(home).join("Library/Caches/OmniRecovery/tools/testdisk"));
+    }
     if program == "scrcpy"
         && cfg!(target_os = "macos")
         && let Some(home) = std::env::var_os("HOME")
@@ -118,6 +164,7 @@ pub(crate) fn find_helper(program: &str) -> io::Result<PathBuf> {
             if let Ok(executable) = std::env::current_exe()
                 && let Some(folder) = executable.parent()
             {
+                directories.insert(0, folder.join("scrcpy"));
                 directories.insert(0, folder.join("platform-tools"));
             }
             if let Some(local) = std::env::var_os("LOCALAPPDATA") {
@@ -130,29 +177,30 @@ pub(crate) fn find_helper(program: &str) -> io::Result<PathBuf> {
         && let Some(folder) = executable.parent()
     {
         match program {
+            "omnirecovery-afc" => directories.insert(0, folder.join("device-tools")),
             "scrcpy" => directories.insert(0, folder.join("scrcpy")),
+            "foremost" | "scalpel" => directories.insert(0, folder.join("carvers")),
             "testdisk_win" | "photorec_win" => directories.insert(0, folder.join("testdisk")),
-            "fls" | "icat" => directories.insert(0, folder.join("sleuthkit")),
+            "fls" | "icat" => {
+                directories.insert(0, folder.join("sleuthkit"));
+                directories.insert(0, folder.join("sleuthkit/bin"));
+            }
             _ => {}
         }
     }
+    #[cfg(target_os = "linux")]
+    if program == "omnirecovery-afc" && let Ok(executable) = std::env::current_exe() && let Some(folder) = executable.parent() {
+        directories.insert(0, folder.to_owned());
+    }
+    let mut seen = std::collections::BTreeSet::new();
     directories
         .into_iter()
         .filter(|path| path.is_absolute())
-        .find_map(|directory| {
+        .filter_map(move |directory| {
             let path = fs::canonicalize(directory.join(&filename)).ok()?;
             path.is_file().then_some(path)
         })
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                match (cfg!(windows), program) {
-                    (true, "adb" | "fastboot") => format!("Extract Android SDK Platform-Tools beside OmniRecovery in the platform-tools folder. It must contain {filename}."),
-                    (true, "scrcpy") => "Extract the Windows scrcpy package into a scrcpy folder beside OmniRecovery.".into(),
-                    _ => format!("Install the required helper {program} and add it to PATH."),
-                },
-            )
-        })
+        .filter(move |path| seen.insert(path.clone()))
 }
 
 pub(crate) fn adapter_command(program: &str) -> io::Result<Command> {
@@ -183,6 +231,16 @@ pub(crate) fn run_adapter_input(
     timeout: Duration,
     input: Option<&[u8]>,
 ) -> io::Result<String> {
+    let bytes = run_adapter_bytes(command, timeout, input, 1024 * 1024)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub(crate) fn run_adapter_bytes(
+    command: &mut Command,
+    timeout: Duration,
+    input: Option<&[u8]>,
+    limit: u64,
+) -> io::Result<Vec<u8>> {
     let mut output = tempfile::tempfile()?;
     let mut child = command
         .stdin(if input.is_some() {
@@ -216,7 +274,7 @@ pub(crate) fn run_adapter_input(
             }
             Ok(None)
                 if start.elapsed() < timeout
-                    && output.metadata().is_ok_and(|m| m.len() <= 1024 * 1024) =>
+                    && output.metadata().is_ok_and(|m| m.len() <= limit) =>
             {
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -235,11 +293,11 @@ pub(crate) fn run_adapter_input(
     result?;
     output.rewind()?;
     let mut bytes = Vec::new();
-    output.take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > 1024 * 1024 {
+    output.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
         return Err(invalid("transport helper returned too much output"));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(bytes)
 }
 
 pub(crate) fn usb_serial(id: &str) -> bool {
@@ -326,6 +384,11 @@ pub fn detect_devices(transport: Transport) -> io::Result<Vec<DetectedDevice>> {
             adb
         }
         Transport::AndroidWireless => return crate::android_wifi::detect_wireless(),
+        Transport::Ios if find_helper("omnirecovery-afc").is_ok() => {
+            return crate::portable_ios::devices().map(|devices| devices.into_iter().map(|d| DetectedDevice {
+                id: d.id, model: Some(d.name), state: "attached".into(),
+            }).collect());
+        }
         Transport::Ios => {
             let mut ios = adapter_command("idevice_id")?;
             ios.arg("-l");
@@ -368,7 +431,7 @@ pub(crate) fn finish(
     files: ExportInventory,
     acquisition: &'static str,
     source: String,
-    scope: &'static str,
+    scope: impl Into<String>,
     started_unix_ms: u64,
     verification: &'static str,
 ) -> io::Result<AcquisitionReport> {
@@ -387,7 +450,7 @@ pub(crate) fn finish(
         engine_version: env!("CARGO_PKG_VERSION"),
         acquisition,
         source,
-        scope,
+        scope: scope.into(),
         started_unix_ms,
         completed_unix_ms: now_ms(),
         bytes,
@@ -410,7 +473,7 @@ pub(crate) fn android_properties(
     id: &str,
 ) -> io::Result<std::collections::BTreeMap<&'static str, String>> {
     let mut properties = std::collections::BTreeMap::new();
-    for (label, property) in [
+    let fields = [
         ("manufacturer", "ro.product.manufacturer"),
         ("model", "ro.product.model"),
         ("device", "ro.product.device"),
@@ -422,10 +485,23 @@ pub(crate) fn android_properties(
         ("build", "ro.build.display.id"),
         ("board", "ro.product.board"),
         ("abis", "ro.product.cpu.abilist"),
-    ] {
-        let mut adb = crate::android_wifi::adb_command()?;
-        adb.args(["-s", id, "shell", "getprop", property]);
-        let value = run_adapter(&mut adb, Duration::from_secs(12))?;
+        ("encryption_state", "ro.crypto.state"),
+        ("encryption_type", "ro.crypto.type"),
+        ("verified_boot", "ro.boot.verifiedbootstate"),
+    ];
+    // Fixed property names only. One shell session also covers empty property values.
+    let script = fields
+        .iter()
+        .map(|(_, key)| format!("getprop {key}"))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let mut adb = crate::android_wifi::adb_command()?;
+    adb.args(["-s", id, "shell", &script]);
+    let output = run_adapter(&mut adb, Duration::from_secs(12))?;
+    if output.lines().count() != fields.len() {
+        return Err(invalid("incomplete device properties"));
+    }
+    for ((label, _), value) in fields.into_iter().zip(output.lines()) {
         let value = value.trim();
         if value.len() > 256 || value.chars().any(char::is_control) {
             return Err(invalid("device returned an invalid system property"));
@@ -458,6 +534,29 @@ pub fn acquire_device(
     android_scope: AndroidScope,
     output_parent: &Path,
 ) -> io::Result<AcquisitionReport> {
+    acquire_device_scopes(transport, id, &[android_scope], output_parent)
+}
+
+/// Collect selected Android folders into a single verified logical acquisition.
+pub fn acquire_device_scopes(
+    transport: Transport,
+    id: &str,
+    scopes: &[AndroidScope],
+    output_parent: &Path,
+) -> io::Result<AcquisitionReport> {
+    if matches!(transport, Transport::Android | Transport::AndroidWireless)
+        && (scopes.is_empty()
+            || scopes.len() > 7
+            || (scopes.len() > 1 && scopes.contains(&AndroidScope::Shared))
+            || scopes
+                .iter()
+                .enumerate()
+                .any(|(i, scope)| scopes[..i].contains(scope)))
+    {
+        return Err(invalid(
+            "choose distinct Android folders or all shared storage",
+        ));
+    }
     let matches: Vec<_> = detect_devices(transport)?
         .into_iter()
         .filter(|device| device.id == id)
@@ -471,12 +570,17 @@ pub fn acquire_device(
     let (staging, data) = stage(output_parent)?;
     let (acquisition, scope) = match transport {
         Transport::Android | Transport::AndroidWireless => {
-            if matches!(android_scope, AndroidScope::DeviceInfo) {
+            let paths: Vec<_> = scopes
+                .iter()
+                .filter(|&&scope| scope != AndroidScope::DeviceInfo)
+                .map(|scope| scope.path())
+                .collect();
+            if scopes.contains(&AndroidScope::DeviceInfo) {
                 capture_android_info(id, &data)?;
-            } else {
+            }
+            if !paths.is_empty() {
                 let mut adb = crate::android_wifi::adb_command()?;
-                adb.args(["-s", id, "pull", "-a", android_scope.path()])
-                    .arg(&data);
+                adb.args(["-s", id, "pull", "-a"]).args(paths).arg(&data);
                 run_adapter(&mut adb, Duration::from_secs(8 * 60 * 60))?;
             }
             let kind = if transport == Transport::Android {
@@ -484,13 +588,23 @@ pub fn acquire_device(
             } else {
                 "android_adb_wireless"
             };
-            (kind, android_scope.path())
+            (
+                kind,
+                scopes
+                    .iter()
+                    .map(|scope| scope.path())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
         }
         Transport::Ios => {
             let mut ios = adapter_command("idevicebackup2")?;
             ios.args(["-u", id, "backup", "--full"]).arg(&data);
             run_adapter(&mut ios, Duration::from_secs(8 * 60 * 60))?;
-            ("ios_mobilebackup2", "device-provided logical backup")
+            (
+                "ios_mobilebackup2",
+                "device-provided logical backup".to_owned(),
+            )
         }
         Transport::Camera => {
             let mut camera = adapter_command("gphoto2")?;
@@ -498,7 +612,7 @@ pub fn acquire_device(
                 .args(["--port", id, "--quiet", "--keep", "--get-all-files"])
                 .current_dir(&data);
             run_adapter(&mut camera, Duration::from_secs(8 * 60 * 60))?;
-            ("camera_ptp", "downloadable camera files")
+            ("camera_ptp", "downloadable camera files".to_owned())
         }
     };
     if transport == Transport::Ios {

@@ -50,6 +50,7 @@ impl Startup {
 fn tool(view: &str, source: Option<&str>) -> Result<ToolStart, &'static str> {
     let (view, title) = match view {
         "my-devices" => ("my-devices", "My devices"),
+        "device-doctor" => ("device-doctor", "Device Doctor"),
         "devices" => ("devices", "Devices & storage"),
         "scan" => ("scan", "Scan media"),
         "capture" => ("capture", "Capture & clone"),
@@ -119,8 +120,20 @@ fn phone_start(
 ) -> Result<ToolStart, &'static str> {
     let mut target = phone_tool(transport, id)?;
     if let Some(category) = category {
+        if category == "live-screen" {
+            target.phone_category = Some("live-screen");
+            target.view = "live-screen";
+            target.title = "Live screen";
+            return Ok(target);
+        }
         if transport == Transport::Ios {
             return Err("Choose an Android phone for live file browsing.");
+        }
+        if category == "mirror" {
+            target.phone_category = Some("mirror");
+            target.view = "mirror";
+            target.title = "Screen mirror";
+            return Ok(target);
         }
         target.phone_category = Some(match category {
             "files" => "files",
@@ -129,6 +142,10 @@ fn phone_start(
             "music" => "music",
             "documents" => "documents",
             "downloads" => "downloads",
+            "trash" => "trash",
+            "hidden" => "hidden",
+            "encrypted" => "encrypted",
+            "thumbnails" => "thumbnails",
             _ => return Err("Unknown phone file category."),
         });
         target.view = "phone-files";

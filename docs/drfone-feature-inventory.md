@@ -66,3 +66,34 @@ The follow-up screens show **My Device** with an Add New Device tile and a selec
 The running Mac host and Recovery module both had Android and iOS connection assemblies, a connection hub, USB-debugging guidance, and iTunes, iCloud and device-backup adapters mapped. The installed bundle includes a local ADB helper, and module packages include fastboot and USB libraries. The visible framework headers establish a host-to-module interface. The observations identify components and their boundaries. Live paid recovery behavior and internal algorithms remain unverified.
 
 The official System Repair manual distinguishes standard repair, erase-based advanced repair and anti-recovery repair. It also lists iOS beta/version changes, 1110 and 4013 errors, iTunes repair, and Samsung or Xiaomi/Redmi/POCO workflows with Download, Recovery and Fastboot modes. These correspond to different device states, target checks and data-loss implications. [Dr.Fone system repair guide](https://drfone.wondershare.com/guide/ios-system-recovery.html)
+
+## 0.3.15 workflow comparison
+
+The top-level OmniRecovery workspace gives direct access to phone management, recovery, backup and repair. The device-specific controls carry the selected phone into its next view.
+
+| Workflow shown in the references | OmniRecovery 0.3.15 | Remaining work |
+|---|---|---|
+| Select phones and manage files | Recent devices open a phone workspace. Authorized Android browsing lists folders, hidden files, media categories and mounted shared volumes. Device Doctor opens a single-phone scan or the group picker | Broader manufacturer coverage, physical iOS qualification and first-time WebView2 installation. Physical Samsung Windows MTP results are recorded in the [0.3.17 audit](workflow-verification-0.3.17.md). |
+| Choose backup content and preferences | Select one or several Android shared folders and optional device details in one capture. Preferences set the default Android scope. Trusted iOS backup collects the logical backup supplied by the device | Per-category iOS capture and restore, more app-specific backup formats, scheduled backups and stored destination preferences |
+| Scan, recover and repair | Android MediaStore and readable shared folders support trash checks. Automatic recovery saves authorized candidates from a selected source. Automatic repair verifies a standalone file derivative before saving | Wider repair patterns and application-specific, authorized data sources |
+| Phone service | From a selected Android device, launch browsing, trash, automatic recovery, group jobs or the device terminal | Broader device diagnostics and vendor-specific servicing |
+| App data and chat migration | Artifact records reads supported chat exports and backups. Phone clone copies selected shared files | Direct cross-app migration and more supported record formats |
+| Additional utilities | Existing screen mirror, comparison, evidence reports, companion and activity logs remain accessible | Cloud account browsing, HEIC conversion, ringtone creation and media library management |
+| Vendor security and device tools | The current workflows cover authorized sources and device-supplied backups | Operating-system repair, device wipe, location simulation, password manager and security bypass features are outside this release |
+
+[Wondershare product manual](https://drfone.wondershare.com/guide/)
+
+## 0.3.16 mobile workflow and package audit
+
+The mobile toolbox opens the connected-phone source for Data recovery. Phone manager carries the selected device into its media categories. The secondary image workspace can run the built-in signature validator, TestDisk, PhotoRec, bulk_extractor, Foremost and Scalpel in one job. Each engine has its own completion state and report. The desktop and CLI use the same Rust analysis routines.
+
+| Question | Implemented and checked | Coverage still to qualify or develop |
+|---|---|---|
+| Can a user examine a phone export without manually choosing a parser for every file? | A single pass inventories an acquired Android or iOS export, matches supported filenames, and saves per-artifact results and errors. The standalone reader includes Gallery2, MediaStore, AndroidQF, and compatible message and contact databases. | Finder backups often store files under opaque IDs. Automatic matching covers only selected identifiers. SQLite WAL or rollback journal sidecars require a consistent database export. Full LEAPP tools provide additional ingest paths. |
+| Can the phone work in ordinary File Transfer mode? | USB presence and ADB authorization are separate states. Authorized ADB provides browsing and per-device recovery jobs. | The USB file browser adds direct MTP and iOS AFC. Physical qualification is tracked per host in the [workflow verification record](workflow-verification-0.3.17.md). |
+| Do all the listed repositories ship? | Full ALEAPP and iLEAPP upstream applications are available for Windows in the offline kit. Some other projects supply directly executed helpers, verified file formats, or evidence import adapters. See the two inventories below. | Full SocketSweep daemon integration, complete Autopsy case management inside the app, and live deployment of the complete PiRogue suite are separate work. |
+| Can an examiner reproduce a result? | A packaged Mac CLI test recovered the exact seeded Gallery2 preview, read an AndroidQF inventory and reported a damaged database in the same export. Six engines completed against the same 1 MiB synthetic image. Both output manifests verified. | Linux physical USB qualification remains open. See the [Windows Samsung check](workflow-verification-0.3.17.md). Representative iPhone backups, model-specific failures, large case throughput, authenticated examiner roles and independently witnessed custody procedures need validation. |
+
+Measured on the installed Mac copies using file lengths, excluding symbolic links, on December 1, 2026. Dr.Fone occupied 2,195.3 MiB, including 456.8 MiB for its recovery sub-app, 403.8 MiB for social-app restoration, and 186.7 MiB for phone transfer. 3uTools occupied 436.2 MiB, including 164.3 MiB for QtWebEngineCore, 50.6 MiB in its files resource directory, and 26.5 MiB for a codec library. Those are installed footprint measurements. OmniRecovery distribution sizes are compressed downloads. The full Windows edition includes the offline WebView2 installer and two upstream parser applications so the corresponding workflows can run on an offline workstation.
+
+[Forensic tool integrations](forensic-integrations.md) · [PiRogue repository inventory](pirogue-tools.md)

@@ -144,13 +144,17 @@ mod mac {
         let name = target
             .file_name()
             .ok_or("Choose a destination file name.")?;
-        let destination = open(
-            folder,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(error)?;
-        if !physical_disks(&source_file)?.is_disjoint(&physical_disks(&destination)?) {
+        let destination = File::from(
+            open(
+                folder,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(error)?,
+        );
+        if identity.dev() == destination.metadata().map_err(error)?.dev()
+            || !physical_disks(&source_file)?.is_disjoint(&physical_disks(&destination)?)
+        {
             return Err(
                 "Choose a destination on a different physical drive from the source image or file."
                     .into(),

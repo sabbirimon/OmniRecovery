@@ -2,6 +2,8 @@
 
 Each phase ends with an artifact inventory, actual test results, known limitations and open items for the next phase. A feature becomes supported only when its documented acceptance cases pass for the intended deployment.
 
+The current mobile-first requirement matrix and implementation status are maintained in [Mobile recovery implementation plan](mobile-build-plan.md). See [Project audit](PROJECT_AUDIT.md) for the distinction between implemented preview features and the assurance design below.
+
 ## Repository layout
 
 The repository contains Phase 0 design artifacts, a Rust CLI and library in `src/`, and synthetic integration tests. The following workspace layout will grow with the phases.
@@ -38,6 +40,6 @@ The repository contains Phase 0 design artifacts, a Rust CLI and library in `src
 
 ### CI and distribution design
 
-- The local Git repository includes a GitHub Actions workflow for formatting, lints and synthetic tests on Linux, macOS and Windows. No remote hosting is configured. Add ARM64 and host-specific device jobs after the corresponding runner and hardware are available.
+- The local Git repository includes a GitHub Actions workflow for formatting, lints and synthetic tests on Linux, macOS and Windows. The public GitHub repository hosts source, releases and native package CI. Add ARM64 and host-specific device jobs after the corresponding runner and hardware are available.
 - Later presubmit checks add license and dependency policy and bounded fuzzing. Nightly jobs expand corpus coverage and use dedicated hardware for device tests. Release jobs are independently authorized and verify signing, reproducibility, SBOM, provenance and hardened-profile checks.
 - Candidate packages include signed Windows installers, macOS signed/notarized desktop distributions, Linux AppImage/deb/rpm/Flatpak subject to adapter limitations, an offline CLI bundle and a signed field-kit boot image. A sandboxed package may require an external qualified acquisition helper. Evaluate supported platform versions and package signing infrastructure before advertising distribution targets.

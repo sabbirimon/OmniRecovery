@@ -3,6 +3,39 @@ use omnirecovery::FileCategory;
 use serde_json::json;
 use std::time::Instant;
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AdviceSource {
+    Connection,
+    Scan,
+}
+
+#[tauri::command]
+pub(super) async fn local_ai_advice(
+    state: State<'_, Shared>,
+    source: AdviceSource,
+    model: String,
+) -> Result<omnirecovery::AiTriage, String> {
+    let scan = if matches!(source, AdviceSource::Scan) {
+        Some(
+            lock(&state)?
+                .scan
+                .clone()
+                .ok_or("Run an image scan in this workspace first.")?,
+        )
+    } else {
+        None
+    };
+    work(move || {
+        match scan {
+            Some(scan) => omnirecovery::ai_triage(&scan.report, &model, None),
+            None => omnirecovery::ai_connection_guidance(&model),
+        }
+        .map_err(error)
+    })
+    .await
+}
+
 pub(super) fn tracked(
     app: &AppHandle,
     operation: &str,
@@ -58,6 +91,30 @@ pub(super) async fn choose_volume(
         )?;
         lock(&state)?.active_volume = Some(after);
         Ok(selection)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) fn terminal_menu(transport: omnirecovery::Transport) -> Vec<&'static str> {
+    omnirecovery::terminal_commands(transport).to_vec()
+}
+
+#[tauri::command]
+pub(super) async fn device_terminal(
+    app: AppHandle,
+    startup: State<'_, tool_window::Startup>,
+    transport: omnirecovery::Transport,
+    id: String,
+    command: String,
+) -> Result<Value, String> {
+    startup.check_phone(transport, &id)?;
+    work(move || {
+        tracked(&app, "device_terminal", || {
+            let output =
+                omnirecovery::device_terminal(transport, &id, command.trim()).map_err(error)?;
+            Ok(json!({"output":output,"device_command":command.trim(),"device_target":id}))
+        })
     })
     .await
 }
@@ -522,6 +579,10 @@ pub(super) async fn recover_deleted_evidence(
 pub(super) enum ImageAnalysis {
     Testdisk,
     Photorec,
+    BulkExtractor,
+    Foremost,
+    Scalpel,
+    AutopsyCopy,
 }
 
 #[tauri::command]
@@ -555,23 +616,94 @@ pub(super) async fn analyze_image(
     app: AppHandle,
     state: State<'_, Shared>,
     tool: ImageAnalysis,
+    custom_rules: Option<bool>,
 ) -> Result<Value, String> {
+    use omnirecovery::ImageEngine;
     let image = selected(&state, Source::Evidence)?;
+    let config = if custom_rules.unwrap_or(false) {
+        let slot = match tool {
+            ImageAnalysis::Foremost => Source::ForemostConfig,
+            ImageAnalysis::Scalpel => Source::ScalpelConfig,
+            _ => return Err("This engine does not accept carving rules.".into()),
+        };
+        Some(selected(&state, slot)?)
+    } else {
+        None
+    };
+    let operation = match tool {
+        ImageAnalysis::Testdisk => "testdisk_partition_listing",
+        ImageAnalysis::Photorec => "photorec_carving",
+        ImageAnalysis::BulkExtractor => "bulk_extractor_features",
+        ImageAnalysis::Foremost => "foremost_carving",
+        ImageAnalysis::Scalpel => "scalpel_carving",
+        ImageAnalysis::AutopsyCopy => "autopsy_working_copy",
+    };
     work(move || {
         let Some(destination) = forensic_report_destination(&app)? else {
             return Ok(Value::Null);
         };
-        let (operation, analyze): (
-            &str,
-            fn(&Path, &Path) -> std::io::Result<omnirecovery::AcquisitionReport>,
-        ) = match tool {
-            ImageAnalysis::Testdisk => ("testdisk_partition_listing", omnirecovery::testdisk_list),
-            ImageAnalysis::Photorec => ("photorec_carving", omnirecovery::photorec_carve),
-        };
         tracked(&app, operation, || {
-            Ok(forensic_adapter_summary(
-                analyze(&image, &destination).map_err(error)?,
-            ))
+            let analyze = |engine| {
+                omnirecovery::analyze_raw_features(engine, &image, &destination, config.as_deref())
+            };
+            let report = match tool {
+                ImageAnalysis::Testdisk => omnirecovery::testdisk_list(&image, &destination),
+                ImageAnalysis::Photorec => omnirecovery::photorec_carve(&image, &destination),
+                ImageAnalysis::AutopsyCopy => omnirecovery::acquire_image(&image, &destination),
+                ImageAnalysis::BulkExtractor => analyze(ImageEngine::BulkExtractor),
+                ImageAnalysis::Foremost => analyze(ImageEngine::Foremost),
+                ImageAnalysis::Scalpel => analyze(ImageEngine::Scalpel),
+            }
+            .map_err(error)?;
+            let preview = if matches!(tool, ImageAnalysis::AutopsyCopy) {
+                let capture = report
+                    .files
+                    .files
+                    .get("capture.dd")
+                    .ok_or("Verified image is missing from the acquisition manifest.")?;
+                Some(format!(
+                    "Add this image in Autopsy
+{}
+
+SHA-256
+{}",
+                    report.output.join("data/capture.dd").display(),
+                    capture.sha256
+                ))
+            } else {
+                None
+            };
+            let mut result = forensic_adapter_summary(report);
+            if let Some(preview) = preview {
+                result["preview"] = json!(preview);
+            }
+            Ok(result)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn carve_scan_image(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    format: String,
+) -> Result<Value, String> {
+    let image = selected(&state, Source::Image)?;
+    work(move || {
+        let Some(destination) = forensic_report_destination(&app)? else {
+            return Ok(Value::Null);
+        };
+        tracked(&app, "photorec_format_scan", || {
+            let report = omnirecovery::photorec_carve_format(&image, &destination, &format)
+                .map_err(error)?;
+            let matches = report
+                .files
+                .files
+                .keys()
+                .filter(|p| p.starts_with("carved.") && !p.ends_with("/report.xml"))
+                .count();
+            Ok(json!({"output":report.output,"candidates":matches,"format":format}))
         })
     })
     .await
@@ -711,13 +843,16 @@ pub(super) async fn list_acquisition_devices(
 
 #[tauri::command]
 pub(super) async fn capture_usb_device(
+    state: State<'_, Shared>,
     app: AppHandle,
     startup: State<'_, super::tool_window::Startup>,
     transport: omnirecovery::Transport,
     id: String,
     scope: omnirecovery::AndroidScope,
+    scopes: Option<Vec<omnirecovery::AndroidScope>>,
 ) -> Result<Option<Value>, String> {
     startup.check_phone(transport, &id)?;
+    let state = state.inner().clone();
     work(move || {
         let folder = app
             .dialog()
@@ -727,15 +862,38 @@ pub(super) async fn capture_usb_device(
         let Some(destination) = picked(folder)? else {
             return Ok(None);
         };
-        let result =
-            omnirecovery::acquire_device(transport, &id, scope, &destination).map_err(error)?;
-        Ok(Some(json!({
-            "output": result.output,
-            "files": result.files.files.len(),
-            "bytes": result.bytes,
-        })))
+        let result = omnirecovery::acquire_device_scopes(
+            transport,
+            &id,
+            scopes.as_deref().unwrap_or(&[scope]),
+            &destination,
+        )
+        .map_err(error)?;
+        let slot = match transport {
+            omnirecovery::Transport::Ios => Source::IosExport,
+            omnirecovery::Transport::Camera => Source::Folder,
+            _ => Source::AndroidExport,
+        };
+        lock(&state)?.recent_capture = Some((slot, result.output.join("data")));
+        Ok(Some(
+            json!({"output":result.output, "files":result.files.files.len(),"bytes":result.bytes}),
+        ))
     })
     .await
+}
+
+#[tauri::command]
+pub(super) fn select_recent_capture(state: State<'_, Shared>) -> Result<Value, String> {
+    let (slot, path) = lock(&state)?
+        .recent_capture
+        .clone()
+        .ok_or("Acquire evidence first.")?;
+    let name = match slot {
+        Source::IosExport => "ios_export",
+        Source::AndroidExport => "android_export",
+        _ => "folder",
+    };
+    Ok(json!({"slot":name,"selection":set_source(&state,slot,path)?}))
 }
 
 #[tauri::command]
@@ -843,11 +1001,13 @@ pub(super) async fn stop_mirror(state: State<'_, MirrorSession>) -> Result<(), S
 
 #[tauri::command]
 pub(super) async fn mirror_android(
+    startup: State<'_, super::tool_window::Startup>,
     state: State<'_, MirrorSession>,
     id: String,
     transport: omnirecovery::Transport,
     options: omnirecovery::MirrorOptions,
 ) -> Result<(), String> {
+    startup.check_phone(transport, &id)?;
     let session = state.0.clone();
     work(move || {
         let mut current = session.lock().map_err(error)?;
@@ -879,9 +1039,62 @@ pub(super) async fn connect_wireless_android(address: String) -> Result<(), Stri
 pub(super) async fn inspect_export_records(
     state: State<'_, Shared>,
     kind: omnirecovery::ArtifactKind,
-) -> Result<omnirecovery::ArtifactReport, String> {
+) -> Result<Value, String> {
     let source = selected(&state, Source::Artifact)?;
-    work(move || omnirecovery::inspect_artifact(&source, kind, 100).map_err(error)).await
+    let state = state.inner().clone();
+    work(move || {
+        let result = omnirecovery::inspect_artifact(&source, kind, 1000).map_err(error)?;
+        report(
+            &state,
+            ReportKind::Artifact,
+            serde_json::to_value(result).map_err(error)?,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn device_doctor(state: State<'_, Shared>) -> Result<Value, String> {
+    let state = state.inner().clone();
+    work(move || {
+        let diagnosis = omnirecovery::diagnose_devices();
+        let mut redacted = diagnosis.redacted();
+        let mut result = serde_json::to_value(diagnosis).map_err(error)?;
+        match devices::usb_presence() {
+            Ok(usb) => {
+                redacted["usb_product_count"] = json!(usb.len());
+                result["usb_presence"] = serde_json::to_value(usb).map_err(error)?;
+            }
+            Err(error) => {
+                redacted["usb_presence_unavailable"] = json!(true);
+                result["usb_presence_error"] = json!(error);
+            }
+        }
+        report(&state, ReportKind::DeviceDoctor, redacted)?;
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn decrypt_whatsapp(
+    app: AppHandle,
+    state: State<'_, Shared>,
+) -> Result<Value, String> {
+    let source = selected(&state, Source::ChatBackup)?;
+    let key = selected(&state, Source::ChatKey)?;
+    let state = state.inner().clone();
+    work(move || {
+        let Some(destination) = forensic_report_destination(&app)? else {
+            return Ok(Value::Null);
+        };
+        let result =
+            omnirecovery::decrypt_whatsapp_backup(&source, &key, &destination).map_err(error)?;
+        let database = result.output.join("data/msgstore.sqlite");
+        let selection = set_source(&state, Source::Artifact, database.clone())?;
+        Ok(json!({"output": result.output, "database": database, "selection": selection}))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -955,6 +1168,155 @@ pub(super) async fn phone_wipe_plan(
         )
         .map_err(error)?;
         Ok(Some(label(&destination)))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) fn forensic_tool_status() -> Vec<(&'static str, bool)> {
+    omnirecovery::forensic_helpers()
+}
+
+#[tauri::command]
+pub(super) async fn search_evidence(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    query: String,
+    utf16: bool,
+    case_reference: String,
+) -> Result<Value, String> {
+    let source = selected(&state, Source::Evidence)?;
+    let state = state.inner().clone();
+    work(move || {
+        tracked(&app, "keyword_search", || {
+            validate_case_reference(&case_reference)?;
+            let result = omnirecovery::search_evidence(&source, &query, utf16).map_err(error)?;
+            let mut doc = json!(result);
+            doc["source"] = json!(source);
+            doc["case_reference"] = json!(case_reference);
+            lock(&state)?
+                .reports
+                .insert(ReportKind::KeywordSearch, Arc::new(doc.clone()));
+            Ok(doc)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn examine_memory(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    platform: String,
+) -> Result<Value, String> {
+    let source = selected(&state, Source::Evidence)?;
+    work(move || {
+        let Some(destination) = forensic_report_destination(&app)? else {
+            return Ok(Value::Null);
+        };
+        tracked(&app, "memory_process_listing", || {
+            let report =
+                omnirecovery::memory_processes(&source, &destination, &platform).map_err(error)?;
+            let rows: Value = serde_json::from_reader(
+                std::fs::File::open(report.output.join("data/processes.json")).map_err(error)?,
+            )
+            .map_err(error)?;
+            let mut result = forensic_adapter_summary(report);
+            result["preview"] = json!(
+                serde_json::to_string_pretty(&rows)
+                    .map_err(error)?
+                    .chars()
+                    .take(12000)
+                    .collect::<String>()
+            );
+            Ok(result)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn list_fat_candidates(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    offset: u64,
+) -> Result<Value, String> {
+    let source = selected(&state, Source::Evidence)?;
+    let state = state.inner().clone();
+    work(move || {
+        tracked(&app, "fat32_deleted_listing", || {
+            let findings = omnirecovery::scan_fat32_deleted(&source, offset).map_err(error)?;
+            report(&state, ReportKind::FatListing, json!(findings))
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn recover_fat_candidate(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    entry: u64,
+) -> Result<Value, String> {
+    let source = selected(&state, Source::Evidence)?;
+    let listing = lock(&state)?
+        .reports
+        .get(&ReportKind::FatListing)
+        .cloned()
+        .ok_or("List FAT32 candidates first.")?;
+    let offset = listing["volume_offset"]
+        .as_u64()
+        .ok_or("Invalid volume offset.")?;
+    work(move || {
+        let Some(target) = picked(
+            app.dialog()
+                .file()
+                .set_title("Save FAT32 candidate")
+                .set_file_name("recovered.bin")
+                .blocking_save_file(),
+        )?
+        else {
+            return Ok(Value::Null);
+        };
+        tracked(&app, "fat32_candidate_export", || {
+            let hash = listing["source_sha256"]
+                .as_str()
+                .ok_or("Missing source digest.")?;
+            let saved =
+                omnirecovery::recover_fat32_deleted(&source, offset, entry, hash, None, &target)
+                    .map_err(error)?;
+            Ok(json!({"length":saved.length,"sha256":saved.sha256,"output":target}))
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn filesystem_timeline(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    offset: u64,
+    sector_size: u32,
+) -> Result<Value, String> {
+    let source = selected(&state, Source::Evidence)?;
+    work(move || {
+        let Some(dest) = forensic_report_destination(&app)? else {
+            return Ok(Value::Null);
+        };
+        tracked(&app, "filesystem_timeline", || {
+            use std::io::Read;
+            let report = omnirecovery::filesystem_bodyfile(&source, &dest, offset, sector_size)
+                .map_err(error)?;
+            let mut sample = Vec::new();
+            std::fs::File::open(report.output.join("data/filesystem.body"))
+                .map_err(error)?
+                .take(8192)
+                .read_to_end(&mut sample)
+                .map_err(error)?;
+            let mut summary = forensic_adapter_summary(report);
+            summary["preview"] = json!(String::from_utf8_lossy(&sample));
+            Ok(summary)
+        })
     })
     .await
 }

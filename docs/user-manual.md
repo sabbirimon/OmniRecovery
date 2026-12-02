@@ -1,5 +1,7 @@
 # User manual
 
+[Computer and phone forensic workspace guide](forensic-workspace.md)
+
 ## Install and start
 
 | Platform | Package | Start |
@@ -7,7 +9,7 @@
 | macOS | Universal `.dmg` | Drag the app to Applications. Open **OmniRecovery** and select **Toolbox → Scan media → Try demo** |
 | Windows x64 | Portable ZIP or desktop `.exe` | Use the Windows setup guide to configure Android Platform-Tools, OEM USB drivers, and scrcpy. The CLI emits JSON. [Windows setup](windows-setup.md) |
 | Linux x64 | Desktop and CLI `.deb`, or standalone CLI `.tar.gz` | Install the Debian package and open **OmniRecovery** from the desktop menu, or run the standalone `omnirecovery` CLI |
-| Android | Debug companion `.apk` | Open **OmniRecovery** to create encrypted file backups or verify and restore transfer archives |
+| Android | Debug companion `.apk` | Inspect selected accessible files, create encrypted file backups, or verify and restore transfer archives |
 
 See the [visual guide](visual-guide.md) for navigation. Use trusted, immutable inputs for evidence examination. The desktop distribution is a development build. The macOS bundle has no Developer ID notarization and the Android APK is debug signed.
 
@@ -42,11 +44,11 @@ In **Forensics → Review phone exports**, choose Android or iOS, select your ex
 
 ### Browse a connected Android phone
 
-Open **My devices** and select the phone. Choose **Device details** for its Android build, display, battery, memory, and shared storage. Choose **Browse files** or a category in the sidebar to open the phone’s file manager in its own window. Open folders under **Files**, use the breadcrumb to move back, or switch to **Photos**, **Videos**, **Music**, **Documents**, or **Downloads**. Use **Find files** to filter by name or path and **Save copy** to export an individual result. The export compares the copy with a SHA-256 digest from the phone.
+Open **My devices** and select the phone. Choose **Device details** for its Android build, display, battery, memory, and shared storage. Choose **Browse files** or a category in the sidebar to open the phone’s file manager in its own window. Open folders under **Files**, use the breadcrumb to move back, or switch to **Photos**, **Videos**, **Music**, **Documents**, or **Downloads**. Use **Find files** to filter by name or path and **Save copy** to export an individual result. For JPEG and PNG images up to 16 MiB and 32 megapixels, **Preview** opens a resized image from the selected phone. **Save copy** exports the original and checks it against a SHA-256 digest from the phone.
 
-If the connection needs authorization, open **Connection setup** and complete the device prompt. Shared-file browsing uses Android USB debugging or an already paired Wireless debugging connection. It lists standard shared folders and reports when the listing reaches its limit. For private records such as SMS, calls, contacts, and chat histories, use a readable export or supported backup.
+If the connection needs authorization, open **Connection setup** and complete the device prompt. The Android recovery file manager uses authorized USB or Wireless debugging. The separate USB file browser reads files exposed in File transfer mode. It lists standard shared folders and reports when the listing reaches its limit. For private records such as SMS, calls, contacts, and chat histories, use a readable export or supported backup.
 
-On Windows, macOS, and Linux, **File transfer** (MTP) can stay enabled. OmniRecovery uses ADB for live Android browsing, capture, device details, and screen mirroring. Install Android Platform-Tools and approve the debugging prompt on the unlocked phone. Linux may also need the distribution's Android USB udev rules. **My devices** shows recognized USB phones while they are waiting for debugging setup. [Android USB setup by platform](https://developer.android.com/studio/run/device)
+On Windows, macOS, and Linux, **File transfer** (MTP) can stay enabled. Choose **My devices → USB file browser → Android** for MTP browsing without USB debugging. Choose **iPhone or iPad** to open a trusted phone’s shared media. Use a writable shared folder to create a folder or copy a local file onto the iPhone. Android capture, device details and screen mirroring use ADB. Install Android Platform-Tools and approve the debugging prompt on the unlocked phone. Linux may also need the distribution's Android USB udev rules. **My devices** shows recognized USB phones while they are waiting for debugging setup. [Android USB setup by platform](https://developer.android.com/studio/run/device)
 
 To look for deleted items, check the phone's Gallery or file manager Trash and any earlier backups. **My devices** shows current shared files. For a readable image of a removable card, use `undelete-fat32` on FAT32 or `tsk-deleted` with an installed Sleuth Kit for supported filesystems. [Deleted-file recovery workflow](acquisition-and-recovery.md)
 
@@ -59,9 +61,9 @@ If an assigned phone disconnects, reconnect it and select **Refresh devices** in
 ### Transfer selected phone files
 
 1. From the selected phone, choose **Phone clone**. You can also open it from the sidebar and select the source manually.
-2. Choose the target Android USB phone or **Save archive to this computer**. **Flip** swaps two selected USB phones.
+2. Choose the target Android USB phone or **Save archive to this computer**. **Swap phones** reverses the direction when you have selected two different USB phones.
 3. Select the shared folders to transfer. If the source is a local export, use **Review files** to select individual items.
-4. Start the transfer. Leave both passphrase fields blank for an unencrypted archive, or enter matching passphrases to encrypt it. For a connected target, OmniRecovery compares the transferred archive's SHA-256 with the desktop copy.
+4. For encryption, select **Encrypt this archive with a passphrase** and enter the same passphrase twice. Choose **Send archive to phone** or **Save archive**. For a connected target, OmniRecovery compares the transferred archive's SHA-256 with the desktop copy.
 5. In the Android companion on the target, select the archive from **Downloads**, choose the output folder, and select **Verify and restore files**. Enter the same passphrase only if you encrypted the archive.
 
 To transfer individual computer files, use **Quick transfer** or drop them onto the phone illustration on the selected Android USB device page. The selected phone becomes the target. Review the selection and confirm the transfer.
@@ -90,6 +92,10 @@ On macOS, call `/Applications/OmniRecovery.app/Contents/MacOS/omnirecovery-cli`.
 ```
 
 Review the [security design](architecture.md) before connecting an external agent to case data. Use only sources you have permission to inspect.
+
+## New mobile and chat workflows
+
+See the [0.3.12 mobile guide](mobile-workflows.md) for Device Doctor, WhatsApp crypt12/14/15 supplied-key decryption, Telegram JSON, record search, Android file inspection and local model guidance. The [build plan](mobile-build-plan.md) lists incomplete features and acceptance work.
 
 ## Android companion backups
 

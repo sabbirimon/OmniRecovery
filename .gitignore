@@ -7,7 +7,12 @@
 /android/.gradle/
 /android/.kotlin/
 /android/app/build/
+/android/build/
 /android/local.properties
 *.core
 *.dmp
 .DS_Store
+
+/output/
+__pycache__/
+/StartupProfileData-NonInteractive

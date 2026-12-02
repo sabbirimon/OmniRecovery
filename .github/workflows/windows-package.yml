@@ -9,6 +9,7 @@ on:
       - 'Cargo.*'
       - 'src/**'
       - 'desktop/**'
+      - 'mobile/afc/**'
       - 'rust-toolchain.toml'
 
 permissions:
@@ -21,6 +22,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Exercise trusted Apple media adapter fixtures
+        working-directory: mobile/afc
+        run: go test -mod=readonly ./...
       - run: rustup toolchain install 1.99.1 --profile minimal
       - run: cargo test --release --locked
       - run: cargo build --release --locked --manifest-path desktop/Cargo.toml
@@ -38,6 +42,8 @@ jobs:
           Copy-Item "package/OmniRecovery-$version-windows-x64.exe" portable/OmniRecovery.exe
           Copy-Item "package/OmniRecovery-$version-windows-cli-x64.exe" portable/OmniRecovery-cli.exe
           Copy-Item docs/windows-setup.md portable/Windows-setup.md
+          python desktop/scripts/stage-afc.py windows-amd64 portable/device-tools
+          portable/device-tools/omnirecovery-afc.exe --help
       - name: Check portable ADB discovery and Windows USB transport
         shell: pwsh
         run: |
@@ -81,6 +87,26 @@ jobs:
               assert [(row["id"], row["state"]) for row in devices] == [("CI-ANDROID", "device")]
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "Portable Windows ADB smoke test failed" }
+      - name: Check WPD JSON in Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Windows PowerShell 5.1 is required for this regression test.' }
+          & ./desktop/tests/wpd-list.ps1
+      - name: Stage verified Android device tools
+        run: python desktop/scripts/stage-windows-device-tools.py portable/scrcpy
+      - name: Stage forensic engines
+        run: python desktop/scripts/stage-windows-forensic-tools.py portable
+      - name: Recover known deleted files with the staged Windows engines
+        shell: pwsh
+        run: |
+          Copy-Item desktop/tests/recovery-acceptance.py portable/
+          Copy-Item "desktop/tests/Test recovery on CODE.cmd" portable/
+          python portable/recovery-acceptance.py portable/OmniRecovery-cli.exe --engines --report package/windows-recovery-acceptance.json
+      - name: Test the Windows desktop and native file-transfer provider
+        shell: powershell
+        run: |
+          Copy-Item desktop/scripts/Test-OmniRecovery.ps1 portable/
+          & ./portable/Test-OmniRecovery.ps1 -ReportPath "$env:RUNNER_TEMP/omni-windows-check.json"
       - name: Archive the portable package
         shell: pwsh
         run: |
@@ -92,4 +118,5 @@ jobs:
           path: |
             package/*.exe
             package/*.zip
+            package/windows-recovery-acceptance.json
           if-no-files-found: error

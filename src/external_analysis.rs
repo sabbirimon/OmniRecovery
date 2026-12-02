@@ -211,7 +211,7 @@ pub fn tsk_deleted(
     )
 }
 
-fn stage_raw_image(
+pub(crate) fn stage_raw_image(
     image: &Path,
     output_parent: &Path,
     sector_offset: u64,
@@ -361,7 +361,7 @@ pub fn tsk_recover(
     )
 }
 
-fn wait_recovery_helper(
+pub(crate) fn wait_recovery_helper(
     command: &mut Command,
     timeout: Duration,
     within_limit: impl Fn() -> io::Result<bool>,
@@ -385,7 +385,11 @@ fn wait_recovery_helper(
         let _ = child.kill();
         let _ = child.wait();
     }
-    outcome
+    outcome?;
+    if !within_limit()? || start.elapsed() >= timeout {
+        return Err(invalid("recovery helper exceeded its time or output limit"));
+    }
+    Ok(())
 }
 
 /// Run TestDisk's partition listing on a verified staging copy.
@@ -425,6 +429,21 @@ pub fn testdisk_list(image: &Path, output_parent: &Path) -> io::Result<Acquisiti
 
 /// Carve a raw image copy with a separately installed PhotoRec.
 pub fn photorec_carve(image: &Path, output_parent: &Path) -> io::Result<AcquisitionReport> {
+    photorec_carve_format(image, output_parent, "all")
+}
+
+pub fn photorec_carve_format(
+    image: &Path,
+    output_parent: &Path,
+    format: &str,
+) -> io::Result<AcquisitionReport> {
+    let filter = match format {
+        "all" => "everything,enable".to_owned(),
+        "pdf" | "zip" | "doc" | "gif" | "tif" | "psd" | "mp3" | "flac" | "ogg" | "7z" | "rar" => {
+            format!("everything,disable,{format},enable")
+        }
+        _ => return Err(invalid("unknown PhotoRec format")),
+    };
     let started = now_ms();
     let mut command = adapter_command(if cfg!(windows) {
         "photorec_win"
@@ -434,27 +453,33 @@ pub fn photorec_carve(image: &Path, output_parent: &Path) -> io::Result<Acquisit
     let (evidence, path, input_sha256) = stage_raw_image(image, output_parent, 0, 512)?;
     let (result, data) = stage(output_parent)?;
     let stdout = tempfile::tempfile()?;
-    command.current_dir(evidence.path())
+    command
+        .current_dir(evidence.path())
         .env("TERM", "dumb")
-        .args(["/d"]).arg(data.join("carved"))
-        .arg("/cmd").arg(&path)
-        .arg("partition_none,options,keep_corrupted_file_no,fileopt,everything,enable,wholespace,search")
+        .args(["/d"])
+        .arg(data.join("carved"))
+        .arg("/cmd")
+        .arg(&path)
+        .arg(format!(
+            "partition_none,options,keep_corrupted_file_no,fileopt,{filter},wholespace,search"
+        ))
         .stdout(Stdio::from(stdout.try_clone()?));
     wait_recovery_helper(&mut command, Duration::from_secs(600), || {
         Ok(stdout.metadata()?.len() <= 8 * 1024 * 1024)
     })?;
     check_staged_image(&path, &input_sha256)?;
     let carved = inventory(&data)?;
-    if !carved
+    let matches = carved
         .files
         .keys()
-        .any(|path| path.starts_with("carved.") && !path.ends_with("/report.xml"))
-    {
-        return Err(invalid("PhotoRec produced no carved files"));
+        .filter(|p| p.starts_with("carved.") && !p.ends_with("/report.xml"))
+        .count();
+    if matches == 0 && !carved.files.keys().any(|p| p.ends_with("/report.xml")) {
+        return Err(invalid("PhotoRec did not produce a completion report"));
     }
     write_analysis(
         &data,
-        &json!({"adapter": "photorec", "source_sha256": input_sha256,
+        &json!({"adapter": "photorec", "source_sha256": input_sha256, "filter":format, "candidates":matches,
         "interpretation": "Whole-image carving candidates. Allocation and deletion status are unknown."}),
     )?;
     let files = inventory(&data)?;
@@ -466,6 +491,164 @@ pub fn photorec_carve(image: &Path, output_parent: &Path) -> io::Result<Acquisit
         "whole raw image",
         started,
         "verified_staging_and_hashed_candidates",
+    )
+}
+
+/// Offline feature scanning and signature carving engines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum ImageEngine {
+    BulkExtractor,
+    Foremost,
+    Scalpel,
+}
+
+impl ImageEngine {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::BulkExtractor => "bulk_extractor",
+            Self::Foremost => "foremost",
+            Self::Scalpel => "scalpel",
+        }
+    }
+}
+
+const SCALPEL_MEDIA_RULES: &str = r"jpg y 33554432 \xff\xd8\xff \xff\xd9
+png y 33554432 \x89PNG\x0d\x0a\x1a\x0a IEND\xae\x42\x60\x82
+pdf y 67108864 %PDF- %%EOF
+";
+
+fn signature_rules(engine: ImageEngine, config: Option<&Path>) -> io::Result<Option<String>> {
+    let Some(path) = config else {
+        return Ok((engine == ImageEngine::Scalpel).then(|| SCALPEL_MEDIA_RULES.to_owned()));
+    };
+    if engine == ImageEngine::BulkExtractor {
+        return Err(invalid(
+            "signature rules apply only to Foremost and Scalpel",
+        ));
+    }
+    let mut rules = String::new();
+    open_image(path)?
+        .take(1_048_577)
+        .read_to_string(&mut rules)?;
+    if rules.len() > 1_048_576 || rules.contains('\0') {
+        return Err(invalid(
+            "choose a plain text signature configuration up to 1 MiB",
+        ));
+    }
+    let mut signatures = 0;
+    for line in rules.lines() {
+        let mut fields = line.split('#').next().unwrap_or("").split_whitespace();
+        let Some(extension) = fields.next() else {
+            continue;
+        };
+        if extension.eq_ignore_ascii_case("wildcard") {
+            continue;
+        }
+        // The carvers use this field as an output filename or directory component.
+        if extension.len() > 32
+            || !extension
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            || fields.count() < 3
+        {
+            return Err(invalid("invalid signature rule or unsafe output extension"));
+        }
+        signatures += 1;
+    }
+    if signatures == 0 {
+        return Err(invalid(
+            "enable at least one signature in the configuration",
+        ));
+    }
+    Ok(Some(rules))
+}
+
+/// Run a separately installed scanner on a verified copy of the selected raw image.
+pub fn analyze_raw_features(
+    engine: ImageEngine,
+    image: &Path,
+    output_parent: &Path,
+    config: Option<&Path>,
+) -> io::Result<AcquisitionReport> {
+    crate::acquisition::find_helper(engine.program())?;
+    let (_evidence, path, digest) = stage_raw_image(image, output_parent, 0, 512)?;
+    analyze_staged_features(engine, image, &path, &digest, output_parent, config)
+}
+
+pub(crate) fn analyze_staged_features(
+    engine: ImageEngine,
+    original_image: &Path,
+    staged_image: &Path,
+    source_sha256: &str,
+    output_parent: &Path,
+    config: Option<&Path>,
+) -> io::Result<AcquisitionReport> {
+    let started = now_ms();
+    let program = engine.program();
+    let mut command = adapter_command(program)?;
+    let helper_sha256 = verify_file(Path::new(command.get_program()))?.sha256;
+    let rules = signature_rules(engine, config)?;
+    let (result, data) = stage(output_parent)?;
+    let scratch = tempfile::Builder::new()
+        .prefix("omni-image-tool-")
+        .tempdir_in(result.path())?;
+    command.current_dir(scratch.path());
+    if let Some(text) = &rules {
+        let path = data.join("signatures.conf");
+        fs::write(&path, text)?;
+        command.arg("-c").arg(path);
+    } else if engine == ImageEngine::Foremost {
+        command.args(["-t", "all"]);
+    }
+    let tool_output = data.join("results");
+    command.arg("-o").arg(&tool_output);
+    if engine == ImageEngine::Foremost {
+        command.arg("-i");
+    }
+    command.arg(staged_image);
+    command.stdout(Stdio::null());
+    wait_recovery_helper(&mut command, Duration::from_secs(3600), || Ok(true))
+        .map_err(|err| io::Error::new(err.kind(), format!("{program}: {err}")))?;
+    check_staged_image(staged_image, source_sha256)?;
+    let marker = match engine {
+        ImageEngine::BulkExtractor => "report.xml",
+        _ => "audit.txt",
+    };
+    if open_image(&tool_output.join(marker))?.metadata()?.len() == 0 {
+        return Err(invalid("the image tool did not produce its report"));
+    }
+    let interpretation = match engine {
+        ImageEngine::BulkExtractor => {
+            "Patterns and forensic offsets reported by the installed scanners. Context requires examination."
+        }
+        _ => {
+            "Whole-image signature matches. A match alone cannot establish deletion or completeness."
+        }
+    };
+    write_analysis(
+        &data,
+        &json!({
+            "adapter": program, "executable_sha256": helper_sha256, "source_sha256": source_sha256,
+            "profile": match (config.is_some(), engine) {
+                (true, _) => "custom signature rules",
+                (_, ImageEngine::Scalpel) => "JPEG, PNG and PDF",
+                (_, ImageEngine::Foremost) => "all built-in types",
+                _ => "default scanners",
+            },
+            "config_sha256": rules.map(|s| hex::encode(Sha256::digest(s.as_bytes()))),
+            "report": format!("results/{marker}"), "interpretation": interpretation,
+        }),
+    )?;
+    scratch.close()?;
+    let files = inventory(&data)?;
+    finish(
+        result,
+        files,
+        program,
+        original_image.display().to_string(),
+        "whole raw image",
+        started,
+        "verified_staging_and_hashed_reports",
     )
 }
 
@@ -538,6 +721,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn validates_custom_carving_rules_and_records_builtin_profile() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config = dir.path().join("custom.conf");
+        fs::write(
+            &config,
+            b"# disabled rules\n../outside y 500 Header Footer\n",
+        )?;
+        assert!(signature_rules(ImageEngine::Scalpel, Some(&config)).is_err());
+        fs::write(&config, b"# no active rules")?;
+        assert!(signature_rules(ImageEngine::Foremost, Some(&config)).is_err());
+        fs::write(&config, SCALPEL_MEDIA_RULES)?;
+        assert_eq!(
+            signature_rules(ImageEngine::Scalpel, None)?,
+            signature_rules(ImageEngine::Scalpel, Some(&config))?
+        );
+        assert!(signature_rules(ImageEngine::BulkExtractor, Some(&config)).is_err());
+        assert_eq!(signature_rules(ImageEngine::Foremost, None)?, None);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn helper_cannot_publish_output_over_budget_even_if_it_exits_successfully() -> io::Result<()> {
+        let output = tempfile::tempfile()?;
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "printf 123456789"])
+            .stdout(Stdio::from(output.try_clone()?));
+        assert!(
+            wait_recovery_helper(&mut command, Duration::from_secs(5), || {
+                Ok(output.metadata()?.len() <= 4)
+            })
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn imports_fqlite_case_rows_and_preserves_original_report_bytes() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("case.jsonld");
@@ -562,4 +783,101 @@ mod tests {
         assert!(import_fqlite_report(&path, directory.path()).is_err());
         Ok(())
     }
+}
+
+/// Run the fixed pslist plugin for the selected OS against a verified RAM image copy.
+pub fn memory_processes(
+    image: &Path,
+    output_parent: &Path,
+    platform: &str,
+) -> io::Result<AcquisitionReport> {
+    let plugin = match platform {
+        "windows" => "windows.pslist",
+        "linux" => "linux.pslist",
+        "mac" => "mac.pslist",
+        _ => {
+            return Err(invalid(
+                "choose the operating system of the captured computer",
+            ));
+        }
+    };
+    let started = now_ms();
+    let mut command = adapter_command("vol")?;
+    let (evidence, path, digest) = stage_raw_image(image, output_parent, 0, 512)?;
+    let data = crate::acquisition::run_adapter_bytes(
+        command
+            .current_dir(evidence.path())
+            .args(["--offline", "-q", "-r", "json", "-f"])
+            .arg(path.as_path())
+            .arg(plugin),
+        Duration::from_secs(600),
+        None,
+        16 * 1024 * 1024,
+    )
+    .map_err(|e| {
+        io::Error::other(format!(
+            "Volatility analysis failed. Check the image OS and installed offline symbols. {e}"
+        ))
+    })?;
+    let rows: serde_json::Value = serde_json::from_slice(&data)?;
+    if !rows.is_array() {
+        return Err(invalid("Volatility returned an unexpected report format"));
+    }
+    check_staged_image(&path, &digest)?;
+    let (result, directory) = stage(output_parent)?;
+    fs::write(directory.join("processes.json"), data)?;
+    write_analysis(
+        &directory,
+        &json!({"adapter":"Volatility 3","plugin":plugin,"offline":true,"source_sha256":digest,"rows":rows.as_array().map(Vec::len)}),
+    )?;
+    let inventory = inventory(&directory)?;
+    finish(
+        result,
+        inventory,
+        "memory_process_listing",
+        image.display().to_string(),
+        plugin,
+        started,
+        "verified_staging_and_hashed_reports",
+    )
+}
+
+/// Preserve the original Sleuth Kit bodyfile, including metadata timestamps and paths.
+pub fn filesystem_bodyfile(
+    image: &Path,
+    output: &Path,
+    offset: u64,
+    size: u32,
+) -> io::Result<AcquisitionReport> {
+    let started = now_ms();
+    let mut command = adapter_command("fls")?;
+    let version = run_adapter(adapter_command("fls")?.arg("-V"), Duration::from_secs(10))?;
+    let (_input, path, hash) = stage_raw_image(image, output, offset, size)?;
+    command.args(["-r", "-m", "/"]);
+    tsk_image_args(&mut command, &path, offset, size);
+    let (result, data) = stage(output)?;
+    let body = File::create_new(data.join("filesystem.body"))?;
+    command.stdout(Stdio::from(body.try_clone()?));
+    wait_recovery_helper(&mut command, Duration::from_secs(300), || {
+        Ok(body.metadata()?.len() <= 128 * 1024 * 1024)
+    })?;
+    body.sync_all()?;
+    if body.metadata()?.len() == 0 {
+        return Err(invalid("no filesystem timeline records were returned"));
+    }
+    check_staged_image(&path, &hash)?;
+    write_analysis(
+        &data,
+        &json!({"adapter":"fls","version":version.trim(),"source_sha256":hash,"sector_offset":offset,"sector_bytes":size,"format":"Sleuth Kit bodyfile","timestamps":"Unix seconds as reported by filesystem metadata"}),
+    )?;
+    let files = inventory(&data)?;
+    finish(
+        result,
+        files,
+        "filesystem_timeline_bodyfile",
+        image.display().to_string(),
+        "filesystem metadata",
+        started,
+        "verified_staging_and_hashed_reports",
+    )
 }

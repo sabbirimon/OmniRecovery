@@ -1,6 +1,8 @@
 # Agent and automation interface
 
-The same case service handles examiner requests, offline recipes and requests from approved local AI tools. Phase 0 defines behavior. The protocol and any MCP integration are planned.
+The preview CLI supports bounded stdio image scanning and advisory model requests. Desktop **Automation → Local AI guidance** can ask an installed local Ollama model about aggregate scan metrics or connection status codes. The model has no tools. These entry points do not implement the proposed case service, delegated job protocol, or MCP integration described below.
+
+Desktop model inputs exclude source paths, device identifiers, keys, chat text, and evidence bytes. Connection guidance contains host, status codes and device counts. Scan guidance contains format metadata and aggregate counts. A local-only installed model must be selected; cloud-tagged/remote Ollama models are rejected. The current process checks are not an operating-system egress sandbox. The full planner/executor/verifier remains planned.
 
 | Mode | Input | Execution |
 | --- | --- | --- |

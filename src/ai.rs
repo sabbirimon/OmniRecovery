@@ -34,6 +34,41 @@ pub fn ai_triage(
     model: &str,
     remote_url: Option<&str>,
 ) -> io::Result<AiTriage> {
+    request_advice(
+        aggregate(report),
+        "aggregate_scan_counts_and_formats",
+        model,
+        remote_url,
+    )
+}
+
+/// Request connection guidance using status codes and counts, excluding device identifiers and paths.
+pub fn ai_connection_guidance(model: &str) -> io::Result<AiTriage> {
+    let diagnosis = crate::diagnose_devices();
+    let checks: Vec<_> = diagnosis
+        .checks
+        .iter()
+        .map(|check| json!({"code":check.code, "state":check.state}))
+        .collect();
+    request_advice(
+        json!({
+            "host":diagnosis.host,
+            "device_count":diagnosis.devices.len(),
+            "checks":checks,
+            "adb_present":diagnosis.helpers[0].selected.is_some(),
+        }),
+        "connection_status_codes_and_counts",
+        model,
+        None,
+    )
+}
+
+fn request_advice(
+    metrics: Value,
+    scope: &'static str,
+    model: &str,
+    remote_url: Option<&str>,
+) -> io::Result<AiTriage> {
     if model.is_empty()
         || model.len() > 160
         || !model
@@ -43,70 +78,21 @@ pub fn ai_triage(
         return Err(invalid("invalid AI model identifier"));
     }
     let messages = [
-        json!({"role": "system", "content": "Explain the supplied OmniRecovery scan metrics. Use at most two short sentences to suggest verification or review steps. Do not infer file contents or declare deleted data recovered. You have no tools."}),
-        json!({"role": "user", "content": aggregate(report).to_string()}),
+        json!({"role": "system", "content": "Explain the supplied OmniRecovery scan metrics or connection diagnostic status codes. Use at most two short sentences to suggest verification or setup steps. Do not infer file contents or declare deleted data recovered. You have no tools."}),
+        json!({"role": "user", "content": metrics.to_string()}),
     ];
-    let (provider, response) = if let Some(url) = remote_url {
-        let authority = url
-            .strip_prefix("https://")
-            .and_then(|rest| rest.split('/').next());
-        if authority.is_none_or(|value| value.is_empty() || value.contains('@'))
-            || url.contains(['\r', '\n', '\t', ' ', '\\', '#', '?'])
-            || url.len() > 2048
-        {
-            return Err(invalid(
-                "remote AI requires a fixed HTTPS endpoint without embedded credentials or query parameters",
-            ));
-        }
-        let token = Zeroizing::new(std::env::var("OMNIRECOVERY_AI_TOKEN").map_err(|_| {
-            invalid("set OMNIRECOVERY_AI_TOKEN for the explicitly selected remote provider")
-        })?);
-        if token.is_empty()
-            || token.len() > 1024
-            || !token.bytes().all(|b| {
-                b.is_ascii_alphanumeric()
-                    || matches!(b, b'.' | b'-' | b'_' | b'~' | b'+' | b'/' | b'=')
-            })
-        {
-            return Err(invalid("invalid remote provider token format"));
-        }
-        let response = curl_json(
-            url,
-            true,
-            Some(&token),
-            Some(&json!({
-                "model": model, "messages": messages, "stream": false, "max_tokens": 384
-            })),
-        )?;
-        ("openai_compatible_https", response)
-    } else {
-        if model.to_ascii_lowercase().contains("cloud") {
-            return Err(invalid("select an installed, local-only Ollama model"));
-        }
-        let installed = curl_json("http://127.0.0.1:11434/api/tags", false, None, None)?;
-        let present = installed["models"].as_array().is_some_and(|models| {
-            models.iter().any(|entry| {
-                entry["name"].as_str() == Some(model)
-                    && entry["size"].as_u64().is_some_and(|size| size > 0)
-                    && entry.get("remote_host").is_none()
-                    && entry.get("remote_model").is_none()
-            })
-        });
-        if !present {
-            return Err(invalid(
-                "the selected Ollama model is not installed locally",
-            ));
-        }
-        let response = curl_json(
-            "http://127.0.0.1:11434/api/chat",
-            false,
-            None,
-            Some(&json!({
-                "model": model, "messages": messages, "stream": false, "think": false, "options": { "num_predict": 128 }
-            })),
-        )?;
-        ("ollama_loopback", response)
-    };
+    let env_token = remote_url
+        .and_then(|_| std::env::var("OMNIRECOVERY_AI_TOKEN").ok())
+        .map(Zeroizing::new);
+    if remote_url.is_some() && env_token.is_none() {
+        return Err(invalid("set OMNIRECOVERY_AI_TOKEN for remote triage"));
+    }
+    let (provider, response) = model_message(
+        model,
+        remote_url,
+        env_token.as_ref().map(|v| v.as_str()),
+        &messages,
+    )?;
     let advice = if remote_url.is_some() {
         response.pointer("/choices/0/message/content")
     } else {
@@ -118,15 +104,138 @@ pub fn ai_triage(
     Ok(AiTriage {
         provider,
         model: model.into(),
-        scope: "aggregate_scan_counts_and_formats",
+        scope,
         advice: advice.into(),
     })
+}
+
+/// Obtain a bounded plan. Only the caller's enumerated checks may reach the executor.
+pub fn investigation_plan(
+    model: &str,
+    endpoint: Option<&str>,
+    token: Option<&str>,
+    allowed: &[&str],
+) -> io::Result<Vec<String>> {
+    if model.trim().is_empty() || model.len() > 160 || model.chars().any(char::is_control) {
+        return Err(invalid("enter a model ID"));
+    }
+    let messages = [
+        json!({"role":"system","content":"Plan a read-only forensic investigation. Return a JSON object with a checks array containing the applicable checks from the supplied list in execution order. Include every applicable check. Return only JSON."}),
+        json!({"role":"user","content":json!({"available_checks":allowed}).to_string()}),
+    ];
+    let (_, response) = model_message(model, endpoint, token, &messages)?;
+    let message = response
+        .pointer(if endpoint.is_some() {
+            "/choices/0/message/content"
+        } else {
+            "/message/content"
+        })
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("model did not return a plan"))?;
+    checked_plan(message, allowed)
+}
+
+fn checked_plan(message: &str, allowed: &[&str]) -> io::Result<Vec<String>> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Plan {
+        checks: Vec<String>,
+    }
+    let plan: Plan = serde_json::from_str(message.trim())
+        .map_err(|_| invalid("model returned an invalid JSON plan"))?;
+    if plan.checks.is_empty()
+        || plan.checks.len() > allowed.len()
+        || plan
+            .checks
+            .iter()
+            .enumerate()
+            .any(|(i, v)| !allowed.contains(&v.as_str()) || plan.checks[..i].contains(v))
+    {
+        return Err(invalid("model returned an unsupported or repeated check"));
+    }
+    Ok(plan.checks)
+}
+
+fn model_message(
+    model: &str,
+    endpoint: Option<&str>,
+    token: Option<&str>,
+    messages: &[Value],
+) -> io::Result<(&'static str, Value)> {
+    if let Some(url) = endpoint {
+        if url.len() > 2048 || url.contains(['\r', '\n', '\t', ' ', '\\', '#', '?', '@']) {
+            return Err(invalid("invalid model endpoint"));
+        }
+        let remote = url.starts_with("https://");
+        let local = url
+            .strip_prefix("http://")
+            .and_then(|s| s.split('/').next())
+            .is_some_and(|host| {
+                ["localhost", "127.0.0.1", "[::1]"].iter().any(|h| {
+                    host == *h
+                        || host
+                            .strip_prefix(&format!("{h}:"))
+                            .is_some_and(|p| p.parse::<u16>().is_ok())
+                })
+            });
+        if !remote && !local {
+            return Err(invalid(
+                "use an HTTPS endpoint or a loopback HTTP model server",
+            ));
+        }
+        return Ok((
+            "compatible_chat_endpoint",
+            curl_json(
+                url,
+                remote,
+                token,
+                Some(&json!({"model":model,"messages":messages,"stream":false,"max_tokens":384})),
+            )?,
+        ));
+    }
+    let installed = curl_json("http://127.0.0.1:11434/api/tags", false, None, None)?;
+    if model.to_ascii_lowercase().contains("cloud")
+        || !installed["models"].as_array().is_some_and(|models| {
+            models.iter().any(|entry| {
+                entry["name"].as_str() == Some(model)
+                    && entry["size"].as_u64().unwrap_or(0) > 0
+                    && entry.get("remote_host").is_none()
+                    && entry.get("remote_model").is_none()
+            })
+        })
+    {
+        return Err(invalid("select an installed local Ollama model"));
+    }
+    Ok((
+        "ollama_loopback",
+        curl_json(
+            "http://127.0.0.1:11434/api/chat",
+            false,
+            None,
+            Some(
+                &json!({"model":model,"messages":messages,"stream":false,"think":false,"options":{"num_predict":384}}),
+            ),
+        )?,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn plans_are_limited_to_the_offered_checks() {
+        let allowed = ["hidden", "trash"];
+        assert!(checked_plan(r#"{"checks":["hidden","trash"]}"#, &allowed).is_ok());
+        for invalid in [
+            r#"{"checks":[]}"#,
+            r#"{"checks":["shell"]}"#,
+            r#"{"checks":["hidden","hidden"]}"#,
+            r#"{"checks":["hidden"],"path":"x"}"#,
+        ] {
+            assert!(checked_plan(invalid, &allowed).is_err());
+        }
+    }
     #[test]
     fn sends_aggregate_counts_without_paths_hashes_or_offsets() -> io::Result<()> {
         let tmp = tempfile::tempdir()?;

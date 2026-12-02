@@ -173,6 +173,45 @@ fn android_shell(id: &str, args: &[&str]) -> io::Result<String> {
     run_adapter(&mut command, Duration::from_secs(8))
 }
 
+/// Fixed diagnostic commands accepted by the device terminal.
+pub fn terminal_commands(transport: Transport) -> &'static [&'static str] {
+    match transport {
+        Transport::Android | Transport::AndroidWireless => &[
+            "id",
+            "uptime",
+            "df -k /sdcard",
+            "getprop ro.product.model",
+            "getprop ro.product.manufacturer",
+            "getprop ro.build.version.release",
+            "getprop ro.crypto.type",
+            "wm size",
+            "dumpsys battery",
+            "ls -a /sdcard/",
+        ],
+        Transport::Ios => &[
+            "ProductType",
+            "ProductVersion",
+            "DeviceName",
+            "BuildVersion",
+        ],
+        Transport::Camera => &[],
+    }
+}
+
+pub fn device_terminal(transport: Transport, id: &str, command: &str) -> io::Result<String> {
+    if !terminal_commands(transport).contains(&command) {
+        return Err(invalid("choose a supported device command"));
+    }
+    if matches!(transport, Transport::Ios) {
+        require_device(transport, id, "attached")?;
+        let mut helper = adapter_command("ideviceinfo")?;
+        helper.args(["-u", id, "-k", command]);
+        return run_adapter(&mut helper, Duration::from_secs(8));
+    }
+    require_android(transport, id)?;
+    android_shell(id, &command.split_ascii_whitespace().collect::<Vec<_>>())
+}
+
 fn require_android(transport: Transport, id: &str) -> io::Result<()> {
     if !matches!(transport, Transport::Android | Transport::AndroidWireless) {
         return Err(invalid(

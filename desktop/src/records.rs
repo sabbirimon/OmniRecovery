@@ -37,6 +37,8 @@ pub fn record(
             for key in [
                 "source_sha256",
                 "source_kind",
+                "device_command",
+                "device_target",
                 "sha256",
                 "bytes",
                 "observed_bytes_scanned",

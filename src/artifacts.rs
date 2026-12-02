@@ -22,7 +22,24 @@ pub enum ArtifactKind {
     AndroidContactNames,
     IosContactNames,
     SqliteSchema,
+    ChromiumHistory,
+    FirefoxHistory,
+    IosBackupManifest,
+    AndroidTrashedMedia,
     WhatsappExport,
+    WhatsappDatabase,
+    TelegramExport,
+    CompanionInspection,
+    AndroidRecoverySummary,
+    PirogueMetadata,
+    PirogueHar,
+    PiroguePcapng,
+    AfLogicalCsv,
+    OpenMfTsv,
+    AndroidqfPackages,
+    RecoverkitOutputs,
+    OmniforensixCase,
+    AutopsyFiles,
 }
 
 #[derive(Debug, Serialize)]
@@ -66,12 +83,55 @@ fn query_for(kind: ArtifactKind) -> (&'static str, &'static str, &'static str) {
             "SELECT ROWID AS id, substr(First,1,1024) AS first_name, substr(Last,1,1024) AS last_name, substr(Organization,1,1024) AS organization FROM main.ABPerson ORDER BY ROWID LIMIT ?1",
             "none",
         ),
+        ArtifactKind::ChromiumHistory => (
+            "urls",
+            "SELECT id, substr(url,1,4096) AS url, substr(title,1,1024) AS title, visit_count, last_visit_time FROM main.urls ORDER BY last_visit_time DESC, id LIMIT ?1",
+            "microseconds_since_1601_utc",
+        ),
+        ArtifactKind::FirefoxHistory => (
+            "moz_places",
+            "SELECT id, substr(url,1,4096) AS url, substr(title,1,1024) AS title, visit_count, last_visit_date FROM main.moz_places ORDER BY last_visit_date DESC,id LIMIT ?1",
+            "unix_microseconds",
+        ),
+        ArtifactKind::IosBackupManifest => (
+            "Files",
+            "SELECT fileID AS file_id, domain, substr(relativePath,1,4096) AS relative_path, flags FROM main.Files ORDER BY domain, relativePath,fileID LIMIT ?1",
+            "none",
+        ),
+        ArtifactKind::AndroidTrashedMedia => (
+            "files",
+            "SELECT _id AS id, substr(_display_name,1,1024) AS display_name, substr(relative_path,1,4096) AS relative_path, mime_type, date_expires FROM main.files WHERE is_trashed=1 ORDER BY _id LIMIT ?1",
+            "unix_seconds",
+        ),
+        ArtifactKind::AutopsyFiles => (
+            "tsk_files",
+            "SELECT obj_id, name, parent_path, size, meta_flags, mtime FROM main.tsk_files ORDER BY obj_id LIMIT ?1",
+            "unix_seconds",
+        ),
         ArtifactKind::SqliteSchema => (
             "",
             "SELECT name, type, ncol AS columns FROM pragma_table_list WHERE schema = 'main' AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT ?1",
             "none",
         ),
-        ArtifactKind::WhatsappExport => unreachable!("text export uses a separate reader"),
+        ArtifactKind::WhatsappDatabase => (
+            "message",
+            "SELECT _id AS id, timestamp AS time, chat_row_id AS conversation_id, from_me AS outgoing, substr(text_data,1,4096) AS text FROM main.message ORDER BY _id LIMIT ?1",
+            "unix_milliseconds",
+        ),
+        ArtifactKind::WhatsappExport
+        | ArtifactKind::TelegramExport
+        | ArtifactKind::AfLogicalCsv
+        | ArtifactKind::AndroidRecoverySummary
+        | ArtifactKind::PirogueMetadata
+        | ArtifactKind::PirogueHar
+        | ArtifactKind::PiroguePcapng
+        | ArtifactKind::OpenMfTsv
+        | ArtifactKind::AndroidqfPackages
+        | ArtifactKind::RecoverkitOutputs
+        | ArtifactKind::OmniforensixCase
+        | ArtifactKind::CompanionInspection => {
+            unreachable!("text export uses a separate reader")
+        }
     }
 }
 
@@ -124,7 +184,17 @@ fn sqlite_records(path: &Path, kind: ArtifactKind, limit: usize) -> io::Result<A
         .map_err(|_| invalid("could not initialize read-only SQLite inspection"))?;
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 1_048_576)
         .map_err(|_| invalid("could not limit SQLite values"))?;
-    let (table, sql, time_encoding) = query_for(kind);
+    let (mut table, mut sql, time_encoding) = query_for(kind);
+    if matches!(kind, ArtifactKind::WhatsappDatabase) {
+        let legacy: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name='messages')",
+            [], |row| row.get(0),
+        ).map_err(|_| invalid("could not inspect WhatsApp database schema"))?;
+        if legacy {
+            table = "messages";
+            sql = "SELECT _id AS id, timestamp AS time, key_remote_jid AS conversation_id, key_from_me AS outgoing, substr(data,1,4096) AS text FROM main.messages ORDER BY _id LIMIT ?1";
+        }
+    }
     if !table.is_empty() {
         let ordinary: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=?1 COLLATE NOCASE)",
@@ -252,13 +322,86 @@ pub fn inspect_artifact(
     }
     match kind {
         ArtifactKind::WhatsappExport => whatsapp_records(path, limit),
+        ArtifactKind::AfLogicalCsv
+        | ArtifactKind::AndroidRecoverySummary
+        | ArtifactKind::PirogueMetadata
+        | ArtifactKind::PirogueHar
+        | ArtifactKind::PiroguePcapng
+        | ArtifactKind::OpenMfTsv
+        | ArtifactKind::AndroidqfPackages
+        | ArtifactKind::RecoverkitOutputs
+        | ArtifactKind::OmniforensixCase => crate::upstream_reports::inspect(path, kind, limit),
+        ArtifactKind::CompanionInspection => companion_records(path, limit),
+        ArtifactKind::TelegramExport => crate::telegram::inspect_telegram(path, limit),
         _ => sqlite_records(path, kind, limit),
     }
+}
+
+fn companion_records(path: &Path, limit: usize) -> io::Result<ArtifactReport> {
+    let mut input = open_image(path)?;
+    let state = input.metadata()?;
+    let mut bytes = vec![];
+    (&mut input).take(MAX_CHAT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_CHAT || !same_file_state(&state, &input.metadata()?) {
+        return Err(invalid(
+            "inspection report exceeded its size limit or changed while reading",
+        ));
+    }
+    let doc: Value = serde_json::from_slice(&bytes)?;
+    if doc["engine"] != "OmniRecovery Android"
+        || !matches!(doc["schema_version"].as_u64(), Some(1 | 2))
+    {
+        return Err(invalid(
+            "choose a supported OmniRecovery Android inspection report",
+        ));
+    }
+    let rows = doc["records"]
+        .as_array()
+        .filter(|r| r.len() <= 128)
+        .ok_or_else(|| invalid("invalid inspection records"))?;
+    if rows
+        .iter()
+        .any(|r| !r["name"].is_string() || !r["observed_bytes"].is_u64() || !r["state"].is_string())
+    {
+        return Err(invalid("invalid file inspection record"));
+    }
+    let records = rows.iter().take(limit).map(|r| serde_json::json!({
+        "name":r["name"],"kind":r["kind"],"state":r["state"],"observed_bytes":r["observed_bytes"],
+        "reported_sha256":r["sha256"],"exact_duplicate":r["exact_duplicate"],"keyword_utf8":doc["keyword_utf8"],
+        "keyword_matches":r["keyword_matches"],"byte_offsets":r["byte_offsets"]
+    })).collect();
+    Ok(ArtifactReport {
+        kind: ArtifactKind::CompanionInspection,
+        source_sha256: hex::encode(Sha256::digest(&bytes)),
+        has_more: rows.len() > limit,
+        time_encoding: "none",
+        records,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_both_android_inspection_formats() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("inspection.json");
+        for version in [1, 2] {
+            let mut doc = serde_json::json!({"engine":"OmniRecovery Android","schema_version":version,"records":[{"name":"sample", "observed_bytes":8,"state":"read"}]});
+            if version == 2 {
+                doc["records"][0]["byte_offsets"] = serde_json::json!([0, 3]);
+            }
+            std::fs::write(&path, serde_json::to_vec(&doc)?)?;
+            let report = inspect_artifact(&path, ArtifactKind::CompanionInspection, 10)?;
+            assert_eq!(report.records.len(), 1);
+            assert_eq!(
+                report.records[0]["byte_offsets"],
+                doc["records"][0]["byte_offsets"]
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn sqlite_extracts_bounded_records_and_rejects_views() -> io::Result<()> {
@@ -280,6 +423,34 @@ mod tests {
     }
 
     #[test]
+    fn examines_computer_and_mobile_sources() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("fixtures.sqlite");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE urls(id,url,title,visit_count,last_visit_time); INSERT INTO urls VALUES(1,'example','Title',2,17);
+            CREATE TABLE moz_places(id,url,title,visit_count,last_visit_date); INSERT INTO moz_places VALUES(2,'example','Title',3,18);
+            CREATE TABLE files(_id,_display_name,relative_path,mime_type,date_expires,is_trashed);
+            INSERT INTO files VALUES(1,'keep','DCIM/','image/png',NULL,0),(2,'trash','Pictures/','image/png',100,1);").unwrap();
+        drop(db);
+        for (kind, column, expected) in [
+            (ArtifactKind::ChromiumHistory, "last_visit_time", 17),
+            (ArtifactKind::FirefoxHistory, "last_visit_date", 18),
+            (ArtifactKind::AndroidTrashedMedia, "id", 2),
+        ] {
+            let result = inspect_artifact(&path, kind, 10)?;
+            assert_eq!(result.records.len(), 1);
+            assert_eq!(result.records[0][column], expected);
+        }
+        let manifest = temp.path().join("Manifest.db");
+        Connection::open(&manifest).unwrap().execute_batch("CREATE TABLE Files(fileID,domain,relativePath,flags); INSERT INTO Files VALUES('test','HomeDomain','Library/SMS/sms.db',1);").unwrap();
+        assert_eq!(
+            inspect_artifact(&manifest, ArtifactKind::IosBackupManifest, 10)?.records[0]["relative_path"],
+            "Library/SMS/sms.db"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn whatsapp_reads_android_and_ios_text_formats() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("_chat.txt");
@@ -291,6 +462,33 @@ mod tests {
         assert_eq!(report.records[0]["text"], "message\ncontinued");
         assert_eq!(report.records[1]["sender"], "Other");
         assert!(!report.has_more);
+        Ok(())
+    }
+
+    #[test]
+    fn whatsapp_database_reads_legacy_and_current_text_schemas() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        for (name, schema) in [
+            (
+                "legacy",
+                "CREATE TABLE messages(_id INTEGER,timestamp INTEGER,key_remote_jid TEXT,key_from_me INTEGER,data TEXT); INSERT INTO messages VALUES(1,1000,'example',0,'hello');",
+            ),
+            (
+                "current",
+                "CREATE TABLE message(_id INTEGER,timestamp INTEGER,chat_row_id INTEGER,from_me INTEGER,text_data TEXT); INSERT INTO message VALUES(1,1000,5,0,'hello');",
+            ),
+        ] {
+            let path = directory.path().join(name);
+            Connection::open(&path)
+                .unwrap()
+                .execute_batch(schema)
+                .unwrap();
+            let before = crate::verify_file(&path)?;
+            let report = inspect_artifact(&path, ArtifactKind::WhatsappDatabase, 10)?;
+            assert_eq!(report.records[0]["text"], "hello");
+            assert_eq!(report.time_encoding, "unix_milliseconds");
+            assert_eq!(crate::verify_file(&path)?.sha256, before.sha256);
+        }
         Ok(())
     }
 }

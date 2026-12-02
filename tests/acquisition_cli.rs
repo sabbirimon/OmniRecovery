@@ -21,6 +21,117 @@ fn cli(directory: &Path) -> Command {
 }
 
 #[test]
+fn device_doctor_reports_unauthorized_phone_and_selected_helper() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    helper(
+        temp.path(),
+        "adb",
+        r#"
+        if [ "$1" = version ]; then
+            printf 'Android Debug Bridge version 1.0.41\n'
+        else
+            test "$1 $2 $3 $4 $5 $6" = "-H 127.0.0.1 -P 5037 devices -l"
+            printf 'List of devices attached\nWAITING unauthorized usb:1-1\nREADY device usb:1-2 model:Fixture\n'
+        fi
+    "#,
+    )?;
+    let output = cli(temp.path())
+        .args(["device-doctor", "--include-identifiers"])
+        .output()?;
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["devices"].as_array().unwrap().len(), 2);
+    assert!(
+        report["helpers"][0]["selected"]
+            .as_str()
+            .unwrap()
+            .ends_with("/adb")
+    );
+    let checks = report["checks"].as_array().unwrap();
+    assert!(
+        checks
+            .iter()
+            .any(|check| check["state"] == "action_required"
+                && check["explanation"].as_str().unwrap().contains("WAITING"))
+    );
+    assert!(checks.iter().any(|check| check["state"] == "ready"
+        && check["explanation"].as_str().unwrap().contains("READY")));
+    let summary = cli(temp.path()).arg("device-doctor").output()?;
+    assert!(summary.status.success());
+    let text = String::from_utf8_lossy(&summary.stdout);
+    assert!(!text.contains("WAITING"));
+    assert!(!text.contains("READY"));
+    assert!(!text.contains(temp.path().to_str().unwrap()));
+    let report: Value = serde_json::from_slice(&summary.stdout)?;
+    assert_eq!(report["redacted"], true);
+    assert_eq!(report["device_count"], 2);
+    Ok(())
+}
+
+#[test]
+fn decrypt_adapter_publishes_verified_database_and_discards_failed_output() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let source = temp.path().join("msgstore.crypt15");
+    let key = temp.path().join("provided.key");
+    let database = temp.path().join("fixture.sqlite");
+    let out = temp.path().join("results");
+    fs::create_dir(&out)?;
+    fs::write(&source, b"encrypted fixture placeholder")?;
+    fs::write(&key, b"test key material")?;
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute_batch("CREATE TABLE messages(_id INTEGER);")
+        .unwrap();
+    helper(
+        temp.path(),
+        "wadecrypt",
+        r#"
+        test "$1" = --no-mem
+        test -f "$2"
+        test -z "${OMNIRECOVERY_AI_TOKEN:-}"
+        fixture_dir=$(/usr/bin/dirname "$0")
+        /bin/cp "$fixture_dir/fixture.sqlite" "$4"
+        if [ -f "$fixture_dir/fail" ]; then exit 1; fi
+    "#,
+    )?;
+    let result = cli(temp.path())
+        .arg("decrypt-whatsapp")
+        .arg(&source)
+        .arg(&out)
+        .arg("--key-file")
+        .arg(&key)
+        .env("OMNIRECOVERY_AI_TOKEN", "test-secret")
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: Value = serde_json::from_slice(&result.stdout)?;
+    let output = Path::new(report["output"].as_str().unwrap()).join("data");
+    assert_eq!(
+        fs::read(output.join("msgstore.sqlite"))?,
+        fs::read(&database)?
+    );
+    let metadata = fs::read_to_string(output.join("omnirecovery-analysis.json"))?;
+    assert!(!metadata.contains("test key material"));
+    assert!(!metadata.contains("provided.key"));
+    let before = fs::read_dir(&out)?.count();
+    fs::write(temp.path().join("fail"), b"")?;
+    let rejected = cli(temp.path())
+        .arg("decrypt-whatsapp")
+        .arg(&source)
+        .arg(&out)
+        .arg("--key-file")
+        .arg(&key)
+        .output()?;
+    assert!(!rejected.status.success());
+    assert_eq!(fs::read_dir(&out)?.count(), before);
+    assert_eq!(fs::read(&source)?, b"encrypted fixture placeholder");
+    Ok(())
+}
+
+#[test]
 fn collects_and_verifies_three_usb_transports_and_rejects_unauthorized_devices() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let bin = temp.path().join("helpers");
@@ -309,8 +420,8 @@ fn browses_and_exports_selected_android_files_then_verifies_archive_delivery() -
         case "$2 $3" in
           "SOURCE exec-out")
             case "$4" in
-              *'head -c 262145')
-                printf "/sdcard/DCIM/O'Brien.jpg\000/sdcard/DCIM/clip.mp4\000/sdcard/DCIM/../private.jpg\000/sdcard/Android/data/private.jpg\000\000OK\000"
+              *'find . -xdev -type f'*)
+                printf "/sdcard/DCIM/O'Brien.jpg\000/sdcard/DCIM/clip.mp4\000/sdcard/DCIM/../private.jpg\000/sdcard/CustomAlbum/copy.jpg\000\000OK\000"
                 ;;
               *'sha256sum'*)
                 case "$4" in *"O'\''Brien.jpg"*) ;; *) exit 1;; esac
@@ -352,8 +463,9 @@ fn browses_and_exports_selected_android_files_then_verifies_archive_delivery() -
     assert!(response.status.success(), "{:?}", response);
     let report: Value = serde_json::from_slice(&response.stdout)?;
     assert_eq!(report["partial"], false);
-    assert_eq!(report["entries"].as_array().unwrap().len(), 1);
-    assert_eq!(report["entries"][0]["path"], "DCIM/O'Brien.jpg");
+    assert_eq!(report["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(report["entries"][0]["path"], "CustomAlbum/copy.jpg");
+    assert_eq!(report["entries"][1]["path"], "DCIM/O'Brien.jpg");
 
     let saved = root.path().join("saved.jpg");
     let export = || {

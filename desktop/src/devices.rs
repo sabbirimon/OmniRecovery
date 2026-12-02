@@ -142,6 +142,7 @@ fn command_output(command: &mut Command, timeout: Duration) -> Result<Vec<u8>, S
 
 #[derive(Debug, Serialize)]
 pub struct Phone {
+    pub model: Option<String>,
     pub name: String,
     pub transport: &'static str,
     pub usb_detected: bool,
@@ -199,8 +200,10 @@ fn merge_phones(
         let state = found
             .as_ref()
             .map_or_else(|| "usb_detected".into(), |device| device.state.clone());
+        let model = found.as_ref().and_then(|device| device.model.clone());
         let target = found.map(|device| device.id);
         phones.push(Phone {
+            model,
             name,
             transport,
             usb_detected: true,
@@ -211,6 +214,7 @@ fn merge_phones(
     for (transport, targets) in [("android", android), ("ios", ios)] {
         phones.extend(targets.into_iter().map(|device| {
             Phone {
+                model: device.model.clone(),
                 name: device
                     .model
                     .map(|model| model.replace('_', " "))
@@ -259,6 +263,10 @@ pub fn discover_phones() -> PhoneInventory {
         ios_error,
         usb_error,
     }
+}
+
+pub(super) fn usb_presence() -> Result<Vec<UsbDevice>, String> {
+    platform_usb()
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

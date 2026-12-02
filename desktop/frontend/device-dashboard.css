@@ -1,0 +1,104 @@
+#my-devices {
+  container: mobile-workspace / inline-size;
+  --device-ink: #172d47;
+  --device-muted: #50647e;
+  --device-line: #dce5ef;
+}
+#my-devices > header { align-items: center; gap: 10px 16px; }
+#my-devices > header .actions { flex-wrap: wrap; }
+#my-devices > header button { font-size: .82rem; }
+#my-devices #phone-count { color: var(--device-muted); }
+#my-devices .phone-mode { margin: 14px 0 18px; width: min(100%, 245px); }
+#my-devices .phone-card-list { gap: 10px; }
+#my-devices .inventory-device { padding: 9px 13px; }
+#my-devices .inventory-device[aria-pressed="true"] { border-color: #699dd5; background: #f2f7ff; }
+#my-devices .phone-connect, #my-devices .phone-detail {
+  padding: 0;
+  border: 1px solid var(--device-line);
+  border-radius: 18px;
+  color: var(--device-ink);
+  background: white;
+  box-shadow: 0 6px 24px #274c7910;
+}
+#my-devices .phone-connect { padding: clamp(16px, 3vw, 30px); }
+.connect-heading {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.connect-heading > span { display: grid; place-items: center; flex: none; width: 48px; height: 56px; background: #e6f0ff; color: #285cb3; border-radius: 14px; }
+.connect-heading svg { width: 29px; height: 29px; }
+.connect-heading h2, .connect-platforms h3 { margin: 0 0 5px; }
+.connect-heading p, .connect-platforms p { color: var(--device-muted); line-height: 1.5; }
+.connect-platforms > div { background: #f6f9fe; padding: 16px; border: 1px solid var(--device-line); border-radius: 12px; }
+#my-devices .phone-connect > button { margin-top: 16px; }
+#phone-usb-status:not(:empty) { margin-top: 14px; }
+#my-devices .phone-overview {
+  align-items: stretch;
+  gap: 0;
+  grid-template-columns: minmax(160px, 25%) minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: 18px 18px 0 0;
+  border-bottom: 1px solid var(--device-line);
+}
+#my-devices .phone-device-illustration {
+  align-content: center;
+  gap: 7px;
+  padding: 20px 12px;
+  background: linear-gradient(155deg, #ecf4ff, #f3f6fd 54%, #eaeef9);
+}
+#my-devices .phone-device-frame { background: transparent; height: 172px; }
+#my-devices #phone-product-art { mix-blend-mode: multiply; }
+#my-devices #phone-product-art img { height: 100%; max-height: 172px; width: 100%; }
+#my-devices #phone-product-art img[src$="galaxy-a20s.jpg"] { object-fit: cover; }
+#my-devices .phone-device-illustration figcaption { font-size: .72rem; text-align: center; }
+#my-devices .phone-device-illustration button { font-size: .78rem; max-width: 100%; white-space: normal; padding: 5px 11px; }
+#my-devices .phone-overview-info { padding: clamp(16px, 2.5vw, 28px); min-width: 0; }
+#my-devices .phone-overview-info .section-top { gap: 10px; margin-bottom: 13px; }
+#my-devices .phone-overview-info h2 { font-size: clamp(1.35rem, 2.5vw, 2rem); line-height: 1.15; letter-spacing: -.04em; }
+#phone-identity { font-size: .74rem; color: var(--device-muted); font-weight: 600; margin: 0 0 5px; overflow-wrap: anywhere; }
+#my-devices #phone-state { display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; font-size: .79rem; }
+#phone-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #cf8c2d; flex: none; }
+#phone-state[data-ready="true"]::before { background: #168268; }
+#my-devices .phone-overview-info .actions button { font-size: .77rem; padding: 5px 9px; }
+#my-devices .phone-overview-specs { grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 10px; }
+#my-devices .phone-overview-specs .detail { display: grid; grid-template-columns: 1fr; gap: 2px; border: 0; padding: 0; }
+#my-devices .phone-overview-specs dt { font-size: .73rem; color: var(--device-muted); }
+#my-devices .phone-overview-specs dd { color: var(--device-ink); font-weight: 650; font-size: .92rem; }
+#my-devices .phone-overview-storage label, #my-devices .phone-overview-storage p { font-size: .78rem; }
+#my-devices .phone-overview-storage progress { height: 8px; accent-color: #4278cd; margin: 6px 0; }
+#phone-library { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+#phone-library button { display: inline-flex; gap: 5px; align-items: center; background: #f6f9fd; color: #28496c; border: 1px solid var(--device-line); border-radius: 8px; font-weight: 550; font-size: .77rem; padding: 6px 9px; }
+#phone-library button:hover { background: #e8f2ff; }
+#phone-library svg { width: 15px; height: 15px; }
+#my-devices .phone-quick-start { margin: 0; border: 0; padding: 20px clamp(16px, 2.5vw, 28px) 0; }
+#my-devices .phone-quick-start h3 { font-size: 1rem; margin: 0 0 10px; }
+#my-devices .phone-category-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 8px; }
+#my-devices .phone-category {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: 2px 9px;
+  padding: 11px;
+  min-height: 62px;
+  justify-items: start;
+  text-align: left;
+  color: var(--device-ink);
+  background: #fbfcfe;
+  border: 1px solid var(--device-line);
+  border-radius: 11px;
+}
+#my-devices .phone-category:hover { border-color: #89aeca; background: #f1f7fe; }
+#my-devices .phone-category > .phone-category-icon { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
+#my-devices .phone-category strong, #my-devices .phone-category small { grid-column: 2; grid-row: auto; line-height: 1.3; }
+#my-devices .phone-category strong { font-size: .85rem; align-self: end; }
+#my-devices .phone-category small { font-size: .75rem; }
+#my-devices .phone-export-options { margin: 12px 0 18px; }
+#my-devices .phone-detail > .phone-export-options { margin: 16px clamp(16px, 2.5vw, 28px) 20px; }
+@container mobile-workspace (max-width: 550px) {
+  #my-devices .phone-overview { grid-template-columns: 1fr; }
+  #my-devices .phone-device-frame { height: 118px; }
+  #my-devices .phone-device-frame img[src$="galaxy-a20s.jpg"] { object-fit: contain; }
+  #my-devices .phone-device-illustration { padding: 12px; }
+  #my-devices .connect-platforms { grid-template-columns: 1fr; }
+}

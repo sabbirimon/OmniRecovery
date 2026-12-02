@@ -1,6 +1,6 @@
 # Open-source forensic integrations
 
-OmniRecovery can take authorized exports or raw images, run a selected upstream analysis tool, and save the reports with hashes. The core repository stays under its MIT license. Install analysis tools separately under their upstream licenses.
+OmniRecovery can take authorized exports or raw images, run a selected upstream analysis tool, and save the reports with hashes. The core repository stays under its MIT license. The cross-built Windows portable package includes Sleuth Kit, TestDisk, PhotoRec, Foremost and Scalpel. The macOS disk image includes Foremost and Scalpel. See the platform notes below for optional helper installations. See the [illustrated workspace guide](forensic-workspace.md).
 
 ## Workflow and validation
 
@@ -12,16 +12,39 @@ OmniRecovery can take authorized exports or raw images, run a selected upstream 
 
 ## Available adapters
 
-In the desktop app, open **Forensics → Mobile artifact analysis**. Choose the source type, export folder, trusted parser checkout, and Python executable. Enter the trusted SHA-256 for `aleapp.py` or `ileapp.py`, then select **Analyze artifacts** and a destination folder. For Sleuth Kit, select a raw image under **Evidence source**, set its filesystem start sector and sector size, then choose **List deleted entries**. Choose a listed file and select **Recover selected entry** to extract a candidate with `icat`. The report records the filesystem address, the listed path, and the source hash. For the same selected raw image, **List partitions** runs TestDisk and **Carve file candidates** runs PhotoRec. Use **FQLite report** to import a CASE JSON-LD export from FQLite.
+In the desktop app, open **Evidence workspace → Mobile forensics → Mobile artifacts**. Choose the source type, export folder, trusted parser checkout, and Python executable. Enter the trusted SHA-256 for `aleapp.py` or `ileapp.py`, then select **Analyze artifacts** and a destination folder. For Sleuth Kit, select a raw image under **Evidence source**, set its filesystem start sector and sector size, then choose **List deleted entries**. Choose a listed file and select **Recover selected entry** to extract a candidate with `icat`. The report records the filesystem address, the listed path, and the source hash. For the same selected raw image, open **Partitions & carving** and choose an engine under **Run one tool**. Use **FQLite report** to import a CASE JSON-LD export from FQLite.
 
 | Tool | Source | Result |
 | --- | --- | --- |
 | ALEAPP | Saved Android filesystem export | Upstream artifact reports with the entrypoint digest and source manifest digest |
 | iLEAPP | Saved iOS filesystem export or compatible unencrypted iTunes/Finder backup directory | Upstream artifact reports with the entrypoint digest and source manifest digest |
 | The Sleuth Kit `fls` and `icat` | Regular raw disk or partition image | Deleted metadata and selected file candidates with source SHA-256 and sector geometry |
+| Autopsy | Raw image or an existing Autopsy SQLite case index | Prepare a verified image for case ingest in Autopsy, or inspect an existing file index directly in OmniRecovery |
+| bulk_extractor | Regular raw image | Feature files from the installed scanner set, with offsets and provenance recorded in the upstream reports |
+| Foremost | Regular raw image and optional trusted configuration | Carved candidates and audit log using built-in types or the selected rules |
+| Scalpel | Regular raw image and optional trusted configuration | Carved candidates and audit log using the supplied media rules or a selected rules file |
 | TestDisk | Regular raw image | Partition inventory from the copied image |
 | PhotoRec | Regular raw image | Hashed whole-image signature matches. File allocation and deletion status are unknown |
+| wa-crypt-tools `wadecrypt` | Supplied crypt12/14/15 backup and key file | Integrity-checked SQLite output and hashed provenance; see [mobile workflows](mobile-workflows.md) |
+| Volatility 3 (installed as `vol`) | Saved RAM image and matching offline symbols | OS-specific pslist JSON, source SHA-256 and a report manifest |
 | FQLite | CASE JSON-LD report from the FQLite desktop export | Original report, report hash, and a preview of reported tables and offsets |
+
+### macOS offline kit
+
+The macOS offline ZIP includes the universal OmniRecovery disk image and both official v2026.5.0 parser disk images for each Mac architecture. Open the kit’s **Mobile parsers → Apple Silicon** or **Mobile parsers → Intel** folder, then open the ALEAPP or iLEAPP disk image. The standalone application runs its own source-selection, parsing and report workflow. The ZIP includes SHA-256 checksums for all five disk images and the upstream release URLs. [ALEAPP releases](https://github.com/abrignoni/ALEAPP/releases/tag/v2026.5.0) · [iLEAPP releases](https://github.com/abrignoni/iLEAPP/releases/tag/v2026.5.0)
+
+
+On the Intel macOS test host, each parser ran directly from its read-only disk image extracted from the final offline kit. ALEAPP returned the seeded Android model in a 120-file report. iLEAPP returned the seeded iOS build in a 106-file report. Both processes exited successfully. The Apple Silicon images were verified by SHA-256. The packaged OmniRecovery CLI recovered the exact 4,926-byte JPEG from an indexed Gallery2 fixture, and the native Toolbox opened the **Scan phone export** screen.
+
+### Windows offline mobile parser pack
+
+The Windows x64 mobile parser pack contains the complete portable ALEAPP and iLEAPP v2026.5.0 releases, including their runtime and upstream notices. Extract the `mobile-parsers` folder beside `OmniRecovery.exe`. In **Forensic analysis → Mobile artifacts**, choose the analysis profile, then **Open ALEAPP** or **Open iLEAPP**. The app checks the executable SHA-256 before launch. Choose the source, modules and output directory in the parser’s window. Those reports are managed by that parser. For OmniRecovery-managed staging, hashes and reporting, the **Analyze artifacts** workflow below the launcher uses a trusted Python checkout. [Official ALEAPP release](https://github.com/abrignoni/ALEAPP/releases/tag/v2026.5.0) · [Official iLEAPP release](https://github.com/abrignoni/iLEAPP/releases/tag/v2026.5.0)
+
+### Image analysis and Autopsy handoff
+
+In **Forensic analysis → Partitions & carving**, select your evidence file and an engine. **Check installation** checks for the executable on this computer. For Foremost or Scalpel, choose **Custom configuration** to supply that tool’s rules file. Keep separate rules files for the two programs. Review the saved candidates against the original evidence. A carved signature alone does not establish who owned a file or when it was deleted. [Foremost](https://foremost.sourceforge.net/) · [Scalpel](https://github.com/sleuthkit/scalpel) · [bulk_extractor](https://github.com/simsong/bulk_extractor/releases)
+
+To continue with Autopsy’s timeline, ingest modules, or reporting, choose **Prepare Autopsy image** and select a destination. OmniRecovery reads back the working copy and displays its path and SHA-256. In the separately installed Autopsy application, create or open the case, add the displayed `data/capture.dd` as a disk image, and select the ingest modules you need. **Inspect a saved Autopsy case index** opens OmniRecovery’s reader for a single-user SQLite case database. [Autopsy ingest documentation](https://www.sleuthkit.org/autopsy/docs/user-docs/4.23.0/command_line_ingest_page.html)
 
 ```sh
 omnirecovery analyze-leapp aleapp /cases/android-export /cases/reports \
@@ -53,6 +76,20 @@ Sleuth Kit saves the selected candidate as `data/recovered.bin` and records its 
 
 [Sleuth Kit icat](https://www.sleuthkit.org/sleuthkit/man/icat.html) · [CGSecurity scripted usage](https://www.cgsecurity.org/wiki/Scripted_run) · [FQLite CASE exporter](https://github.com/pawlaszczyk/fqlite/blob/master/src/fqlite/export/CASEExport.java)
 
+## Feature extraction and custom carving
+
+The standard Scalpel profile covers JPEG, PNG and PDF. Each run records the source digest, helper executable digest and configured profile. OmniRecovery preserves custom signature settings with their SHA-256 and retains the original output reports.
+
+```sh
+omnirecovery analyze-image bulk-extractor card.dd ./reports
+omnirecovery analyze-image foremost card.dd ./reports
+omnirecovery analyze-image scalpel card.dd ./reports --config signatures.conf
+```
+
+The macOS package includes universal Foremost 1.5.7 and Scalpel 1.60. The same carvers ship in the separate macOS carver ZIP. The build includes upstream source, notices, a Debian maintenance patch for Scalpel and the build recipe. To supply bulk_extractor on macOS, install the Homebrew formula `bulk_extractor`. The cross-built Windows portable package includes x64 Foremost and Scalpel. Windows bulk_extractor and the Linux helpers use separate installations. [Carver build script](../desktop/scripts/package-macos-carvers.sh)
+
+On Intel macOS, a 1 MiB fixture contained one PNG and the address `qauser@example.org`. Foremost and Scalpel recovered the byte-identical PNG, and bulk_extractor 2.2.0 reported the seeded address. Both macOS carvers also recovered a synthetic payload exactly using a custom header and footer. All five output manifests passed independent verification. The fixture results establish these cases only. The arm64 slices were verified in the package and hardware execution was tested on Intel.
+
 ## 0.3.10 validation
 
 - ALEAPP reported the seeded model from a synthetic Android `vendor/build.prop`. OmniRecovery recorded 125 report files with hashes. [Tested ALEAPP revision](https://github.com/abrignoni/ALEAPP/commit/6f0fc4d22d0b661bebcc7b1415c087a87607dc6c)
@@ -63,37 +100,79 @@ The LEAPP checks used Python 3.13 on Intel macOS with network access disabled du
 
 ## Upstream repository audit
 
-Reviewed on 2026-11-12 using upstream repositories, documentation, and license files. Adapter status refers to OmniRecovery. A repository review establishes an integration candidate. Each proposed adapter has its own execution and ground-truth tests.
+The original inventory was reviewed on 2026-11-12. Repositories introduced by the shared conversation were checked on 2026-12-01 using GitHub metadata, source, and license files. Their links below pin the reviewed revision. Adapter status refers to OmniRecovery. A repository review establishes an integration candidate. Each proposed adapter has its own execution and ground-truth tests.
 
 | Upstream | License and status | Integration and first validation |
 | --- | --- | --- |
 | [scrcpy](https://github.com/Genymobile/scrcpy) | Apache-2.0. Integrated as an installed helper | Keep display-only USB and paired Wi-Fi preview in Device Service. Qualify launch and teardown, transport selection, and opt-in camera/audio on separate supported devices |
 | [ALEAPP](https://github.com/abrignoni/ALEAPP) | MIT. Optional CLI adapter | Qualify a pinned checkout against a representative Android export. Map tool results to the source path, parser and timestamp basis, and expose verified reports in Forensics |
 | [iLEAPP](https://github.com/abrignoni/iLEAPP) | MIT. Optional CLI adapter | Qualify a known filesystem export and an unencrypted Finder or iTunes backup. Verify handling of missing or unsupported domains and explicit time-zone conversion |
-| [androidqf](https://github.com/mvt-project/androidqf) | MVT License 1.1. Planned | Import previously collected reports and retain their original metadata. Check collection-side device effects and its usage conditions before any separate live adapter |
-| [AFLogical OSE](https://github.com/nowsecure/android-forensics) | GPLv3 text. Archived. Planned legacy export import | Parse existing SMS, MMS, call and contact CSV fixtures. Test schema and encoding differences from legacy Android exports |
-| [OpenMF](https://github.com/scorelab/OpenMF) | Apache-2.0. Planned | Import its previously collected database, JSON and TSV artifacts. Exercise timestamp and schema conversion. The upstream live collector expects a rooted Android phone |
-| [OmniForensix-Mobile](https://github.com/MrKhan025/OmniForensix-Mobile) | Apache-2.0 text in the repository. Planned evaluation | Compare documented SQLite, plist and application artifacts with known fixtures. Review dependency licenses, format compatibility, and key handling before choosing an adapter |
-| [RecoverKit](https://github.com/DataDave-Dev/recoverkit) | Apache-2.0. Planned | Import its manifests and correlation results. Test against a staged deletion timeline and non-deletion causes of record-ID gaps. Preserve original evidence and distinguish thumbnails from full files |
+| [OpenDFIR-Mobile](https://github.com/AlfinAqilaMuzaki/OpenDFIR-Mobile/tree/62d80b391cae1b7a1a585eaffce4f62d131550d7) | MIT | Workflow reference. Compare its ADB scope and reports against existing acquisition before reusing modules. |
+| [ALEX](https://github.com/prosch88/ALEX/tree/563efd3efeaba589cb29d95ba11528d692152930) | GPL-3.0 | Workflow reference. Existing OmniRecovery ADB adapter remains the active collector. |
+| [crush-forensics](https://github.com/kalink0/crush-forensics/tree/08546d72257f13a8e67447f125bebe8cc647e144) | Apache-2.0 | Artifact-browser reference. Evaluate import formats and per-component notices. |
+| [Android-Forensic-Analysis-Toolkit](https://github.com/MithranHarsha/Android-Forensic-Analysis-Toolkit/tree/6bd2335175bdbfacb50b318bd4fe0b3d9c33c9b8) | MIT text with an authorized-use note | SQLite/WAL and byte-provenance reference. Evaluate known-answer recovery results before introducing an adapter. |
+| [wa-crypt-tools](https://github.com/ElDavoo/wa-crypt-tools/tree/b6f67453d19e443f53f57da0361f3ef5e8b6821d) | GPL-3.0 | Installed wadecrypt adapter added for supplied crypt12/14/15 backups and key files. Exact database output matched the public crypt12/14/15 fixtures; wrong-key and damaged-input rejection are recorded in [validation](validation-2026-12-01.md). |
+| [whapa](https://github.com/B16f00t/whapa/tree/c17ca34e570411280fa2ccd3db0b08394da246b3) | No repository-level license obtained in the current API review | Evaluation only. Read Android/iOS parser scope; code reuse and bundling remain blocked on license clarification and schema fixtures. |
+| [iphone_backup_decrypt](https://github.com/jsharkey13/iphone_backup_decrypt/tree/8e0341807ec1bea4a6848e834ce128cb5cf1c41e) | MIT project plus BSD-3-Clause-origin code noted in LICENSE.txt | Planned supplied-password iOS backup adapter. Verify supported generations, Manifest.db mapping, wrong-password handling and output provenance. |
+| [libusb](https://github.com/libusb/libusb/tree/73a6eb8802d388c1150ec34a84a8c5af3fef738a) | LGPL-2.1 text; per-component terms apply | Optional lower-level USB reference. Existing ADB/libimobiledevice transports remain active; raw libusb does not grant private phone data access. |
+| [mvt](https://github.com/mvt-project/mvt/tree/829becf8e7a34af64b3db33089d5b84b0917fdd5) | Custom MVT license | Optional import or separately installed analysis candidate. Review the custom license and consent constraints. |
+| [libimobiledevice](https://github.com/libimobiledevice/libimobiledevice/tree/a7c6a134fec64be56bf689032d0487f728e22d84) | LGPL-2.1 | Existing installed iOS backup and recovery-mode helper integration. Pairing diagnostics and encrypted-backup input remain open. |
+| [usbmuxd](https://github.com/libimobiledevice/usbmuxd/tree/78a75a31a6c016782a7aeb82cc14b331a7adbc83) | GPL-2.0 | Underlying iOS transport service. Its GPL-2.0 license differs from the GPL-3.0 claim in the shared plan. |
+| [androidqf](https://github.com/mvt-project/androidqf) | MVT License 1.1. Package inventory import available | Read package names, installer, user, UID, flags and file counts from packages.json. Check collection-side device effects and its usage conditions before any separate live adapter |
+| [AFLogical OSE](https://github.com/nowsecure/android-forensics) | Archived provider. CSV interchange reader available | Read named provider columns with quoted commas, newlines and escaped double quotes. Test schema and encoding differences from legacy Android exports |
+| [OpenMF](https://github.com/scorelab/OpenMF) | Apache-2.0. Table TSV import available | Read named columns from its database table exports, preserving literal quotes. Ambiguous multiline TSV needs the original database. Exercise timestamp and schema conversion. The upstream live collector expects a rooted Android phone |
+| [OmniForensix-Mobile](https://github.com/MrKhan025/OmniForensix-Mobile) | Apache-2.0. Case metadata import available | Read the evidence file inventory and reported digests from case_metadata.json. Review dependency licenses, format compatibility, and key handling before choosing an adapter |
+| [RecoverKit](https://github.com/DataDave-Dev/recoverkit) | Apache-2.0. Manifest output import available | Read output paths, reported sizes and digests from schema 1 manifest.json. Test against a staged deletion timeline and non-deletion causes of record-ID gaps. Preserve original evidence and distinguish thumbnails from full files |
 | [FQLite](https://github.com/pawlaszczyk/fqlite) | Apache-2.0. CASE report import available | Qualify a pinned version on copied SQLite databases and supplied sidecars. Validate page or row locations, deleted-record candidates, false positives, and recovered values against known ground truth |
 | [The Sleuth Kit](https://github.com/sleuthkit/sleuthkit) | Mixed component licenses. `fls` and selected `icat` extraction available | Extend tests beyond the seeded FAT fixture. Test FAT, NTFS and ext images with intact, fragmented and overwritten examples |
-| [Autopsy](https://github.com/sleuthkit/autopsy) | Apache-2.0 license text and component-specific notices. Planned | Exchange documented case exports or reports. Test timestamps, data-source identity and unsupported artifacts on representative exported cases |
+| [Autopsy](https://github.com/sleuthkit/autopsy) | Apache-2.0 license text and component-specific notices. SQLite case index import available | Read stored file IDs, names, paths, sizes, metadata flags and modification times from tsk_files. Test timestamps, data-source identity and unsupported artifacts on representative exported cases |
 | [Digler](https://github.com/ostafen/digler) | MIT. Early upstream release. Planned benchmark | Compare carving on verified images with known signatures, truncation, embedded objects and overlapping extents. Keep the upstream report and do not infer deletion from a signature match |
 | [TestDisk](https://github.com/cgsecurity/testdisk) | GPL-2.0 repository. Partition listing available | Extend partition discovery tests against disposable copies and damaged partition tables. A partition write is a separate operation |
 | [PhotoRec](https://github.com/cgsecurity/testdisk) | Same upstream repository as TestDisk. Whole-image carving available | Compare output hashes and coverage with seeded evidence and preserve tool-specific provenance |
 | [RecoverPy](https://github.com/PabloLec/RecoverPy) | GPL-3.0 repository. Planned evaluation | Evaluate its interactive block search with an offline synthetic image. Preserve hit offsets and verify reconstructed bytes where a reference digest is available |
-| [Volatility 3](https://github.com/volatilityfoundation/volatility3) | Volatility Software License. Planned report import | Start with already exported reports and verified RAM images. Pin symbol sets and record missing-symbol errors. Review its wrapper-specific license terms before distributing a dedicated wrapper |
+| [Volatility 3](https://github.com/volatilityfoundation/volatility3) | Volatility Software License. Local process-list adapter | Verified Linux pslist on the upstream sample image, with 133 rows. Windows and macOS memory fixtures remain to be qualified. Dedicated wrapper distribution is subject to upstream source-sharing terms |
 | [Data Recovery Using Python](https://github.com/alok-kumar8765/Data_Recovery_Using_Python) | MIT. Planned benchmark | Review its imaging and carver implementation against the Rust engine. Test advertised formats and hash reporting with the same fixture corpus. The submitted link joined this repository with the topic index |
 | [ForensicsTools](https://github.com/mesquidar/ForensicsTools) | CC0-1.0 curated index | Use as a discovery source. Evaluate each proposed tool’s own repository, license, release and tests before selecting it |
 | [Awesome Forensics](https://github.com/cugu/awesome-forensics) | CC0-1.0 curated index | Use to locate comparison tools and test corpora. Check the dataset or tool owner’s distribution terms before incorporating any material |
 | [GitHub file-recovery topic](https://github.com/topics/file-recovery) | Discovery index with independent projects | Use to identify specific candidates. Record the exact repository and review it before introducing a dependency |
+
+The [2026-12-01 metadata and license snapshot](upstream-review-2026-12-01.json) records current revisions for 29 requested repositories. GitHub does not identify every license; the per-project text and component licenses still govern. This retrieval is not a complete source-code security audit.
+
+GNU ddrescue is a separate [official GNU upstream](https://www.gnu.org/software/ddrescue/) candidate for resumable failing-media imaging. No code is bundled or adapter implemented; pin a verified release and qualify mapfile resume and read-error behavior before adding it.
 
 ## Implementation sequence
 
 1. **Broaden Forensics validation.** Add imported report review and helper availability checks. Extend the pinned ALEAPP and iLEAPP fixtures to representative artifacts and an unencrypted Finder backup, and compare results to direct invocation. Keep the Sleuth Kit FAT fixture as a regression check.
 2. **Standardize provenance.** Store the source digest, tool/version, argument profile, read scope, original report digest, and per-item evidence location. Display items as active files, deleted metadata, carved candidates, thumbnails, or fully verified exports as supported by their evidence. Treat gaps and unavailable regions as observations. Open HTML reports as external files or show parsed fields without executing upstream report content in the desktop app.
 3. **Add mobile record and disk recovery coverage.** Qualify FQLite import against actual recovered records from copied SQLite databases and sidecars. Add mobile collectors’ exports and broaden selected `icat` extraction fixtures. Verify source integrity and output SHA-256. Test unavailable permissions, encrypted inputs, unsupported schemas, missing sidecars, and files whose extents have been reused.
-4. **Compare independent methods.** Evaluate RecoverKit and OmniForensix-Mobile on named artifacts. Benchmark PhotoRec, Digler, and Data Recovery Using Python on the same images. Track recall, wrong matches, time, peak memory, and whether each result includes original path or offset. Keep TestDisk partition inspection, RecoverPy block search, and Volatility report import tied to their own evidence types.
+4. **Compare independent methods.** Evaluate RecoverKit and OmniForensix-Mobile on named artifacts. Benchmark PhotoRec, Digler, and Data Recovery Using Python on the same images. Track recall, wrong matches, time, peak memory, and whether each result includes original path or offset. Keep TestDisk partition inspection, RecoverPy block search, and Volatility process enumeration tied to their own evidence types.
 5. **Qualify the release.** Pin helper revisions and dependency versions, document upstream notices and distribution choices, and make the offline install path explicit. Test macOS, Windows, and Linux on supported fixture formats and dedicate authorized hardware to USB flows. Include corrupt files, timeouts, duplicate results, source changes, and read-only input checks. Treat test results as applying to the exact helper, platform, and fixture combination exercised.
 
 The desktop source tree stays MIT. The current adapters use installed upstream tools with their own terms. The remaining entries are planned work or research references.
+
+## Commercial suite references and Android Forensic Toolkit
+
+OmniRecovery exposes logical Android acquisition, trusted iOS backups, disk-image analysis, source hashes and examination reports. Its Autopsy importer reads a supplied case database. Support for locked-device extraction, physical acquisition of encrypted internal flash and commercial evidence containers has not been demonstrated. The commercial products remain workflow references.
+
+The archived ResleyR Android Forensic Toolkit contains Java FAT12/FAT16/FAT32, MFT/NTFS and hex editor sources. The upstream repository has no declared repository-level license. OmniRecovery implements filesystem inspection through its own FAT32 reader and installed Sleuth Kit, and offers read-only source byte inspection in Scan media. [Reviewed source tree](https://github.com/ResleyR/Android_Forensic_Toolkit/tree/e48e27083f4454d21b70e1fb1c49a9e850a1650a)
+
+## Logical extraction and network evidence
+
+| Tool | Current path | Evidence scope |
+|---|---|---|
+| ADB | Selected Android → Browse files, Recently deleted, or Backup device | Authorized shared files, accessible system trash records and device details |
+| MTP | OS-visible file transfer or a supplied mounted folder/export | Logical files the phone exposes. Native MTP-only browsing on all three desktops remains an integration gap |
+| AFLogical OSE (NowSecure Android Forensics) | Artifact records → AFLogical OSE → choose provider CSV | Header-named provider fields and quoted multiline records. The upstream collector writes to the handset. The importer reads the exported copy on the workstation |
+| AndroidQF | Artifact records → androidqf → packages.json | Inventory from a supplied collection. Other files in the collection need separate readers |
+| MVT for Android | External analysis of a compatible AndroidQF collection | Indicator checks and investigation findings. An integrated MVT runner remains planned |
+| PiRogue Tool Suite | Evidence workspace → Network evidence | Offline PCAPNG conversion, HAR review and evidence metadata import |
+
+[NowSecure source inspected](https://github.com/nowsecure/android-forensics/tree/1ab7ce96e3e8d874afa408a11646a960a2818557) · [MVT Android methodology](https://docs.mvt.re/en/latest/android/methodology/) · [PiRogue review of 47 repositories](pirogue-tools.md)
+
+The Douglas Habian AndroidForensics toolkit is a collection of ADB shell scripts and reference material. OmniRecovery implements a selected-device diagnostic terminal and collects allowlisted device properties in Rust. Boot verification and storage encryption fields come from Android system properties. The lutfizp Android Recovery tool distinguishes trash payloads from orphaned previews and validates Gallery2 cache records. Its case summaries can be imported through Artifact records → Android Recovery. OmniRecovery preserves captured-trash and recovered-preview counts separately. The native thumbnail search finds accessible cache candidates. For a saved Gallery2 cache region, the Rust extractor checks record offsets, Adler-32 checksums and JPEG/PNG structure, decodes each candidate and saves its exact encoded bytes with the cache offset. A matching sibling index adds record-key checks and lets examination continue past corrupt records. Without an index, the extractor walks sequential records. The manifest describes cached previews and their source hash. Physical deletion time and the existence of the original media require separate evidence. [AndroidForensics reviewed revision](https://github.com/DouglasFreshHabian/androidForensics/tree/457cb70cd2995256acaf5caf71bc8edb0e994437) · [Android Recovery reviewed revision](https://github.com/lutfizp/Android-recovery/tree/cd24bdc4c5c351cc46d64e03abaee7a3baf6ae69)
+
+### Live iPhone and iPad media
+
+Connect an unlocked iPhone or iPad by USB and approve Trust. On macOS, establish trust in Finder. On Windows, install Apple Devices and confirm the device appears there. On Linux, install and start `usbmuxd` and pair with `idevicepair pair` from libimobiledevice-utils. OmniRecovery includes its AFC client in the desktop packages. The standard Apple File Conduit service determines which shared media folders the phone exposes.
+
+Select the device in the portable file browser to open folders and save a file to a new local destination. The export checks that the source size and modification time stayed consistent and records the SHA-256 of the saved file. To add content, use **New folder** or **Import file** in a writable shared folder. Import re-reads the file on the device and compares SHA-256 before reporting success. Some iOS versions restrict hard links. In that case OmniRecovery returns the verified copy inside a uniquely named **OmniRecovery Import** subfolder and displays its actual path. Existing files and folders are preserved.

@@ -23,7 +23,18 @@ let pendingCloneSource = null;
 let pickedTransferCount = 0;
 let deviceList = null;
 let snapshots = null;
+let chatRecords = null;
+let doctorReady = false;
 let activeLog = null;
+let forensicHelpers = new Map();
+let portablePack = null;
+const imageEngineDetails = {
+  testdisk: ['List partitions', 'Identify partitions in a saved raw image.'],
+  photorec: ['Carve files', 'Search the entire image for file signatures recognized by PhotoRec.'],
+  bulk_extractor: ['Extract features', 'Find patterns such as email addresses, URLs and media metadata. Results include upstream feature files.'],
+  foremost: ['Carve with Foremost', 'Recover candidates using built-in format checks or a custom configuration.'],
+  scalpel: ['Carve with Scalpel', 'Recover candidates using header and footer rules. Default rules cover common media.']
+};
 let evidenceReportKind = null;
 let canCopy = false;
 let recoveryAction = null;
@@ -45,7 +56,7 @@ function readPreferences() {
       compact: value.compact === true,
       refresh: typeof value.refresh === 'boolean' ? value.refresh : true,
       interval: [5,10,20].includes(value.interval) ? value.interval : 5,
-      scope: ['shared','camera','documents','device_info'].includes(value.scope) ? value.scope : 'shared',
+      scope: ['shared','camera','pictures','movies','music','downloads','documents','device_info'].includes(value.scope) ? value.scope : 'shared',
       usbQuality: qualityValues.includes(value.usbQuality) ? value.usbQuality : 'balanced',
       wifiQuality: qualityValues.includes(value.wifiQuality) ? value.wifiQuality : 'low_bandwidth',
     };
@@ -57,11 +68,13 @@ function applyPreferences() {
   const toggle = el('sidebar-toggle');
   toggle.setAttribute('aria-pressed', String(preferences.compact));
   toggle.title = preferences.compact ? 'Expand navigation' : 'Collapse navigation';
-  toggle.textContent = preferences.compact ? '›' : '‹';
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.replaceChildren(menuIcon(preferences.compact ? 'right' : 'left'));
   el('settings-windows').checked = preferences.separate;
   el('settings-sidebar').checked = preferences.compact;
   el('settings-refresh').checked = preferences.refresh;
   el('settings-interval').value = String(preferences.interval);
+  el('settings-interval').disabled = !preferences.refresh;
   el('settings-scope').value = preferences.scope;
   el('settings-usb-quality').value = preferences.usbQuality;
   el('settings-wifi-quality').value = preferences.wifiQuality;
@@ -69,7 +82,7 @@ function applyPreferences() {
 function updatePreferences(next) {
   const previous = preferences;
   preferences = next;
-  if (next.scope !== previous.scope && !busy) el('acquisition-scope').value = next.scope;
+  if (next.scope !== previous.scope && !busy) { el('acquisition-scope').value = next.scope; syncBackupOptions(); }
   const quality = el('mirror-transport').value === 'android_wireless' ? 'wifiQuality' : 'usbQuality';
   if (next[quality] !== previous[quality] && !busy && !mirrorLive) el('mirror-profile').value = next[quality];
   applyPreferences();
@@ -86,6 +99,13 @@ for (const [id, key] of [['settings-interval','interval'],['settings-scope','sco
   el(id).addEventListener('change', () => savePreferences({[key]:key === 'interval' ? Number(el(id).value) : el(id).value}));
 }
 el('reset-settings').addEventListener('click', () => savePreferences(defaultPreferences));
+el('ask-local-ai').addEventListener('click', () => run('Asking the installed local model…', async () => {
+  el('ai-advice').hidden = true;
+  const result = await invoke('local_ai_advice', {source:el('ai-source').value, model:el('ai-model').value.trim()});
+  el('ai-advice').textContent = result.advice;
+  el('ai-advice').hidden = false;
+  return '';
+}));
 window.addEventListener('storage', event => {
   if (event.key === preferenceKey) updatePreferences(readPreferences());
 });
@@ -100,9 +120,18 @@ el('mirror-profile').value = preferences.usbQuality;
 window.syncWorkspaceControls = () => {
   el('start-catalogue').disabled ||= !selections.has(sourceSlot());
   el('read-records').disabled ||= !selections.has('artifact');
+  el('decrypt-chat').disabled ||= !selections.has('chat_backup') || !selections.has('chat_key');
+  el('save-records').disabled ||= !chatRecords;
+  el('save-doctor').disabled ||= !doctorReady;
   el('save-firmware-plan').disabled ||= !selections.has('firmware');
   el('service-read-specs').disabled ||= !el('service-android-device').value;
-  el('service-capture').disabled ||= !el('service-android-device').value;
+  for (const id of ['service-capture','service-browse','service-trash','service-agent','service-terminal']) {
+    el(id).disabled ||= !el('service-android-device').value;
+  }
+  el('service-group-scan').disabled ||= !servicePhones.length;
+  el('doctor-scan-phone').disabled ||= !el('doctor-phone').value;
+  el('doctor-group-scan').disabled ||= !doctorPhones.length;
+  el('doctor-phone').disabled = busy;
   el('service-android-device').disabled = busy;
   el('service-android-transport').disabled = busy;
   el('record-kind').disabled = busy;
@@ -110,7 +139,10 @@ window.syncWorkspaceControls = () => {
   el('capture-before').disabled ||= !selections.has(captureSource());
   el('capture-after').disabled ||= !selections.has(captureSource());
   el('clone-image').disabled ||= !selections.has('capture_image');
-  el('start-acquisition').disabled ||= !el('acquisition-device').value;
+  el('start-acquisition').disabled ||= !el('acquisition-device').value ||
+    (el('acquisition-scope').value === 'selected_folders' && !el('capture-folder-options').querySelector('input:checked') &&
+      el('acquisition-transport').value.startsWith('android'));
+  el('capture-folders').disabled = busy;
   el('start-mirror').disabled ||= mirrorLive || !el('mirror-device').value;
   el('stop-mirror').disabled ||= !mirrorLive;
   for (const id of ['mirror-transport', 'mirror-device', 'mirror-video', 'mirror-audio', 'mirror-profile']) el(id).disabled = busy || mirrorLive;
@@ -134,12 +166,20 @@ window.syncWorkspaceControls = () => {
   el('flip-transfer').disabled ||= !sourcePhone || !targetPhone || sourcePhone === targetPhone;
   for (const id of ['transfer-source', 'transfer-target', 'transfer-folders']) el(id).disabled = busy;
   el('verify-evidence').disabled ||= !selections.has('evidence');
+  el('run-memory').disabled ||= !selections.has('evidence');
+  el('run-keyword').disabled ||= !selections.has('evidence') || !el('keyword-text').value;
   el('scan-evidence').disabled ||= !selections.has('evidence');
   el('clone-evidence').disabled ||= !selections.has('evidence');
+  for (const button of ['list-fat','run-timeline']) el(button).disabled ||= !selections.has('evidence');
+  el('save-fat').disabled ||= !el('fat-entry').value;
   el('run-tsk').disabled ||= !selections.has('evidence');
   el('run-fqlite').disabled ||= !selections.has('fqlite_report');
   el('recover-tsk').disabled ||= !el('tsk-recovery-entry').value;
-  for (const id of ['run-testdisk', 'run-photorec']) el(id).disabled ||= !selections.has('evidence');
+  syncImageEngine();
+  syncPortablePack();
+  el('autopsy-copy').disabled ||= !selections.has('evidence');
+  el('run-mobile-suite').disabled ||= !selections.has('leapp_export');
+  el('run-image-suite').disabled ||= !selections.has('evidence') || !el('image-suite-panel').querySelector('input:checked');
   el('run-leapp').disabled ||= !['leapp_export', 'leapp_checkout', 'leapp_python'].every(slot => selections.has(slot));
   el('scan-sample').disabled ||= !selections.has('security');
   el('scan-security-log').disabled ||= !selections.has('security');
@@ -147,10 +187,11 @@ window.syncWorkspaceControls = () => {
   el('save-phone-wipe-plan').disabled ||= !el('sanitize-phone').value;
   el('export-log').disabled ||= !activeLog;
   el('move-log').disabled ||= !activeLog;
-  for (const id of ['scan-source', 'capture-source-kind', 'log-view', 'sanitize-disk', 'sanitize-phone', 'acquisition-transport', 'acquisition-device', 'acquisition-scope', 'service-ios-device']) el(id).disabled = busy;
+  for (const id of ['scan-source', 'capture-source-kind', 'log-view', 'sanitize-disk', 'sanitize-goal', 'sanitize-phone', 'acquisition-transport', 'acquisition-device', 'acquisition-scope', 'service-ios-device']) el(id).disabled = busy;
   if (phoneBinding) {
     el('acquisition-transport').disabled = true;
     el('acquisition-device').disabled = true;
+    el('mirror-transport').disabled = true;
   }
 };
 
@@ -165,8 +206,9 @@ function resetCatalogue() {
 function scanSourceChanged() {
   const slot = sourceSlot();
   el('image-scan').hidden = slot !== 'image';
-  el('catalogue-scan').hidden = slot === 'image';
-  if (slot !== 'image') {
+  el('catalogue-scan').hidden = ['image','phone'].includes(slot);
+  el('scan-phones').hidden = slot !== 'phone';
+  if (!['image','phone'].includes(slot)) {
     setSelection(slot, null, 'catalogue-source-name', slot === 'volume' ? 'Choose a mounted volume from Devices & storage.' : `Choose ${slot === 'file' ? 'a' : 'an existing'} ${sourceNames[slot].toLowerCase()}.`);
     el('pick-catalogue-source').textContent = slot === 'volume' ? 'Open Devices & storage' : slot === 'file' ? 'Choose file' : 'Choose folder';
     el('catalogue-source-note').textContent = slot.endsWith('_export')
@@ -174,6 +216,7 @@ function scanSourceChanged() {
       : 'Lists currently accessible files. Classifications use names and extensions.';
   }
   resetCatalogue();
+  renderScanTarget();
   controls();
 }
 
@@ -271,7 +314,7 @@ async function updateDevices() {
   const [inventory, phones] = await Promise.allSettled([invoke('discover_devices'), invoke('discover_phones')]);
   if (inventory.status === 'rejected') throw inventory.reason;
   deviceList = inventory.value;
-  storagePhones = phones.status === 'fulfilled' ? phones.value.phones : [];
+  storagePhones = phones.status === 'fulfilled' ? phones.value.phones.map(presentPhone) : [];
   storagePhoneDetails = null;
   const disks = deviceList.disks;
   const storageNote = el('storage-inventory-note');
@@ -299,6 +342,7 @@ async function updateDevices() {
   const selected = list.value;
   list.replaceChildren(new Option('Choose a drive', ''), ...disks.filter(disk => disk.physical && !disk.internal).map(disk => new Option(`${disk.name} · ${disk.id} · ${size(disk.size)}`, disk.id)));
   list.value = [...list.options].some(option => option.value === selected) ? selected : '';
+  if (list.value !== selected) el('sanitize-output').hidden = true;
   const external = disks.filter(disk => disk.physical && !disk.internal);
   el('sanitize-disk-state').textContent = external.length ? `${number.format(external.length)} external physical ${external.length === 1 ? 'drive' : 'drives'} detected.` : 'No external physical drive detected. Connect a USB drive or memory card to continue.';
   const excluded = disks.filter(disk => !disk.physical || disk.internal);
@@ -433,7 +477,7 @@ function renderStorageDetails() {
         storagePhoneDetails = await invoke('android_details', {id: phone.target, transport: phone.transport});
         renderStorageDetails();
       }));
-      storageAction('Screen mirror', () => openMirrorTool(phone.transport));
+      storageAction('Screen mirror', () => run('Opening the selected screen…', () => invoke('open_phone_window', {transport:phone.transport,id:phone.target,category:'mirror'})));
     }
   } else if (disk) {
     const volume = disk.volumes.find(item => item.id === storageSelection.volume);
@@ -462,6 +506,8 @@ for (const button of el('storage-filters').querySelectorAll('button')) {
 }
 for (const id of ['refresh-devices', 'refresh-sanitize']) el(id).addEventListener('click', () => run('Reading connected devices…', updateDevices));
 
+let setupRequested = false;
+let liveSession = null;
 let phoneMode = 'usb';
 let usbPhones = [];
 let wirelessPhones = [];
@@ -474,18 +520,15 @@ let phoneRefreshInFlight = false;
 let lastUsbRefresh = 0;
 
 const livePhoneCategories = [
-  ['▧', 'Photos', 'photos'],
-  ['▷', 'Videos', 'videos'],
-  ['♫', 'Music', 'music'],
-  ['≡', 'Documents', 'documents'],
-  ['↓', 'Downloads', 'downloads'],
-  ['▤', 'Files', 'files'],
+  ['Photos', 'photos'], ['Videos', 'videos'], ['Music', 'music'],
+  ['Documents', 'documents'], ['Downloads', 'downloads'], ['Trash candidates', 'trash'], ['Hidden files', 'hidden'], ['Encrypted candidates','encrypted'], ['Thumbnail caches','thumbnails'], ['Files', 'files'],
 ];
 let currentBrowse = null;
 let browsePage = 0;
 let browseRowCount = 0;
 let fileCategory = 'files';
 let fileFolder = '';
+let fileBrowserConnection = null;
 let phonePanelKey = null;
 let phoneSpecsRequest = null;
 let dialogPhone = null;
@@ -505,23 +548,40 @@ function clearPhoneResults() {
 function renderPhoneResults() {
   if (!currentBrowse) return;
   const query = el('phone-live-query').value.trim().toLowerCase();
-  const folders = new Map();
-  const files = [];
   const tree = fileCategory === 'files';
-  const prefix = fileFolder ? `${fileFolder}/` : '';
-  for (const [index, entry] of currentBrowse.entries.entries()) {
-    if (!entry.path.startsWith(prefix) || !entry.path.toLowerCase().includes(query)) continue;
-    const relative = entry.path.slice(prefix.length);
-    const separator = relative.indexOf('/');
-    if (tree && !query && separator >= 0) {
-      const name = relative.slice(0, separator);
-      folders.set(name, (folders.get(name) || 0) + 1);
-    } else {
-      files.push({entry, index, name:relative});
-    }
+  const prefix = fileFolder ? fileFolder + '/' : '';
+  const showHidden = el('show-hidden').checked || ['trash','hidden','encrypted','thumbnails'].includes(fileCategory);
+  const visible = path => showHidden || !path.split('/').some(part => part.startsWith('.'));
+  const folders = (currentBrowse.folders || []).filter(path => visible(path) && path.toLowerCase().includes(query));
+  const period=el('phone-date').value;
+  const now=Math.floor(Date.now()/1000);
+  const inPeriod=entry=>fileCategory!=='trash'||period==='all'||(period==='unknown'?entry.deleted_at==null:entry.deleted_at!=null && entry.deleted_at<=now && entry.deleted_at>=now-Number(period)*86400);
+  const rows = currentBrowse.entries.map((entry,index) => ({entry,index,name: tree ? entry.path.slice(prefix.length) : entry.path}))
+    .filter(({entry}) => inPeriod(entry) && visible(entry.path) && entry.path.toLowerCase().includes(query));
+  const folderTree = window.jQuery('#phone-folder-view');
+  if (folderTree.jstree(true)) folderTree.jstree('destroy');
+  if (tree && folders.length) {
+    folderTree.off('activate_node.jstree.omnirecovery').on('activate_node.jstree.omnirecovery', (_event, data) => {
+      if (!busy) openSharedFolder(data.node.original.path);
+    });
+    folderTree.jstree({core:{force_text:true, multiple:false, themes:{dots:false}, data:folders.map(path => ({text:path.slice(prefix.length), path}))}});
   }
-  const rows = [...folders].sort(([left], [right]) => left.localeCompare(right))
-    .map(([name, count]) => ({name, count})).concat(files);
+  el('phone-folder-view').hidden = !tree || !folders.length;
+  const partial = currentBrowse.partial ? ' Some paths were inaccessible or the listing reached its limit.' : '';
+  const examined = number.format(currentBrowse.examined ?? currentBrowse.entries.length);
+  el('phone-coverage').textContent = tree ? 'Current folder · ' + el('browse-volume').selectedOptions[0].textContent + '.' + partial :
+    examined + ' accessible files examined on '+el('browse-volume').selectedOptions[0].textContent+' · ' + number.format(currentBrowse.entries.length) + ' matches.' + partial;
+  if(!tree)el('phone-coverage').textContent+=' '+(el('phone-depth').value==='quick'?'Light scan · four directory levels.':'Deep scan · all readable subfolders.');
+  if(fileCategory==='trash')el('phone-coverage').textContent+=' '+currentBrowse.entries.filter(e=>e.deleted_at==null).length+' with unknown deletion time.';
+  if(currentBrowse.media_store) {
+    const provider=currentBrowse.media_store;
+    el('phone-coverage').textContent+=' Android MediaStore · '+(provider.queried?provider.records+' flagged records.':'query unavailable on this device.')+(provider.without_readable_path?' '+provider.without_readable_path+' have no shared file path.':'');
+  }
+  const empty = el('phone-empty');
+  empty.hidden = Boolean(rows.length || folders.length);
+  empty.textContent = fileCategory==='trash' && period!=='all' && currentBrowse.entries.length ? 'No matches in the selected deletion-time range.' : query ? 'No matches for this search.' : fileCategory === 'trash'
+    ? 'No accessible files matched a trash filename or recycle-bin folder. Gallery and cloud bins can be private. Open the Gallery recycle bin on the phone to check it.'
+    : fileCategory === 'hidden' ? 'No dot-prefixed files or files inside hidden folders were found.' : 'No items visible with these settings.';
   browseRowCount = rows.length;
   const pages = Math.max(1, Math.ceil(rows.length / phonePageSize));
   browsePage = Math.min(browsePage, pages - 1);
@@ -533,20 +593,11 @@ function renderPhoneResults() {
     button.addEventListener('click', () => openSharedFolder(parts.slice(0, index).join('/')));
     return button;
   }) : []));
-  const folderCount = folders.size ? `${number.format(folders.size)} folders · ` : '';
-  el('phone-live-count').textContent = `${folderCount}${number.format(files.length)} files · Page ${browsePage + 1} of ${pages}${currentBrowse.partial ? ' · Partial listing' : ''}`;
-  el('phone-live-rows').replaceChildren(...rows.slice(browsePage * phonePageSize, (browsePage + 1) * phonePageSize).map(({entry, index, name, count}) => {
+  const folderCount = tree ? number.format(folders.length) + ' folders · ' : '';
+  el('phone-live-count').textContent = folderCount + number.format(rows.length) + ' files · Page ' + (browsePage+1) + ' of ' + pages;
+  el('phone-live-rows').replaceChildren(...rows.slice(browsePage * phonePageSize, (browsePage + 1) * phonePageSize).map(({entry, index, name}) => {
     const row = text('tr', '');
     const actions = text('td', '');
-    if (!entry) {
-      const label = text('td', '');
-      const button = text('button', `▰  ${name}`, 'phone-folder-link');
-      button.dataset.action = '';
-      button.addEventListener('click', () => openSharedFolder(prefix + name));
-      label.append(button);
-      row.append(label, text('td', 'Folder'), text('td', `${number.format(count)} files`, 'muted'));
-      return row;
-    }
     const save = text('button', 'Save copy');
     save.dataset.action = '';
     save.setAttribute('aria-label', `Save ${entry.path}`);
@@ -554,65 +605,115 @@ function renderPhoneResults() {
       const report = await invoke('save_phone_file', {index});
       return report ? `Saved ${size(report.length)} · Verified SHA-256 ${report.sha256}` : '';
     }));
+    if (entry.category === 'photo' && /\.(jpe?g|png)$/i.test(entry.path)) {
+      const preview = text('button', 'Preview');
+      preview.dataset.action = '';
+      preview.setAttribute('aria-label', `Preview ${entry.path}`);
+      preview.addEventListener('click', () => run('Opening photo…', async () => {
+        const image = el('phone-photo-preview');
+        image.src = await invoke('preview_phone_photo', {index});
+        await image.decode();
+        el('photo-preview-name').textContent = entry.path.split('/').pop();
+        el('photo-dialog').showModal();
+      }));
+      actions.append(preview);
+    }
     actions.append(save);
     const label = text('td', name);
+    if(entry.media_store_id!=null)label.append(text('small',' · MediaStore #'+entry.media_store_id));
     label.title = entry.path;
-    row.append(label, text('td', catalogueNames[entry.category] || 'Other'), actions);
+    row.append(label, text('td', catalogueNames[entry.category] || 'Other'));
+    if(fileCategory==='trash')row.append(text('td',entry.deleted_at!=null?'Deleted '+new Date(entry.deleted_at*1000).toLocaleString():entry.expires_at!=null?'Expiry '+new Date(entry.expires_at*1000).toLocaleString()+' · deletion unknown':'Deletion time unknown'));
+    row.append(actions);
     return row;
   }));
   controls();
 }
 
+el('photo-dialog').addEventListener('close', () => el('phone-photo-preview').removeAttribute('src'));
+
 function openSharedFolder(path) {
-  fileFolder = path;
-  browsePage = 0;
-  el('phone-live-query').value = '';
-  renderPhoneResults();
+  loadPhoneFiles('files', path);
 }
+el('show-hidden').addEventListener('change', () => {browsePage=0;renderPhoneResults();});
 
 function openPhoneFiles(phone, category) {
   run('Opening the phone file manager…', () => invoke('open_phone_window', {transport:phone.transport, id:phone.target, category}));
 }
 
-function loadPhoneFiles(category) {
+function loadPhoneFiles(category, folder = '', refreshConnection = false) {
   fileCategory = category;
   run('Reading shared files…', async () => {
     clearPhoneResults();
+    el('phone-folder-view').hidden = true;
+    el('phone-empty').hidden = true;
+    el('hidden-switch').hidden = ['trash','hidden','encrypted','thumbnails'].includes(category);
+    el('phone-coverage').textContent = category === 'files' ? 'Reading folder…' : 'Scanning shared storage…';
+    el('phone-depth-row').hidden=category==='files';
+    el('phone-date-row').hidden=category!=='trash';
+    el('trash-time-heading').hidden=category!=='trash';
     for (const button of el('phone-files-categories').children) {
       button.setAttribute('aria-pressed', String(button.dataset.category === category));
     }
-    await loadPhones();
-    const phone = currentPhone();
-    if (!phone || !readyPhone(phone)) {
-      el('phone-files-device').textContent = 'Reconnect the assigned phone and select Refresh files.';
-      return '';
+    try {
+      if (!fileBrowserConnection || refreshConnection) {
+        fileBrowserConnection = null;
+        await loadPhones();
+        const detected = currentPhone();
+        if (detected && readyPhone(detected)) {
+          const volumes = await invoke('phone_volumes', {transport: detected.transport, id: detected.target});
+          fileBrowserConnection = {phone: detected, volumes: volumes || ['internal']};
+        }
+      }
+      if (!fileBrowserConnection) {
+        el('phone-files-device').textContent = 'Reconnect the assigned phone and select Refresh files.';
+        el('phone-coverage').textContent = '';
+        return '';
+      }
+      const {phone, volumes} = fileBrowserConnection;
+      fileFolder = folder;
+      el('phone-files-device').textContent = `${phone.name} · ${phone.transport === 'android' ? 'USB' : 'Paired Wi-Fi'}`;
+      if (category === 'trash') el('phone-files-device').textContent += ' · Shared-storage recycle bins and Android trash filenames.';
+      if(category==='thumbnails')el('phone-files-device').textContent+=' · Thumbnail or media cache candidates. An original can still exist.';
+      const storage=el('browse-volume'),previous=storage.value;
+      storage.replaceChildren(...volumes.map(v=>new Option(v==='internal'?'Internal shared storage':'Mounted storage · '+v,v)));
+      if(!volumes.includes(previous))throw Error('Storage disconnected. Select a mounted volume and refresh.');
+      storage.value=previous;
+      if (category==='encrypted') el('phone-files-device').textContent+=' · Recognized encrypted filename extensions. Save copy preserves the original bytes.';
+      currentBrowse = await invoke('browse_phone', {transport:phone.transport, id:phone.target, category, quick:category!=='files' && el('phone-depth').value==='quick', volume:storage.value, folder:category==='files'?folder:null});
+    } catch (error) {
+      fileBrowserConnection = null;
+      el('phone-coverage').textContent = 'Scan did not complete. ' + String(error);
+      throw error;
     }
-    el('phone-files-device').textContent = `${phone.name} · ${phone.transport === 'android' ? 'USB' : 'Paired Wi-Fi'}`;
-    currentBrowse = await invoke('browse_phone', {transport:phone.transport, id:phone.target, category});
     renderPhoneResults();
   });
 }
 
-for (const [symbol, title, category] of [livePhoneCategories.at(-1), ...livePhoneCategories.slice(0, -1)]) {
-  const button = text('button', `${symbol} ${title}`);
+for (const [title, category] of [livePhoneCategories.at(-1), ...livePhoneCategories.slice(0, -1)]) {
+  const button = text('button', '', 'category-tab');
+  button.append(menuIcon(category), text('span', title));
   button.dataset.action = '';
   button.dataset.category = category;
   button.setAttribute('aria-pressed', 'false');
   button.addEventListener('click', () => loadPhoneFiles(category));
   el('phone-files-categories').append(button);
 }
-el('phone-files-refresh').addEventListener('click', () => loadPhoneFiles(fileCategory));
+el('phone-date').addEventListener('change',()=>{browsePage=0;renderPhoneResults();});
+el('phone-depth').addEventListener('change',()=>loadPhoneFiles(fileCategory));
+el('browse-volume').addEventListener('change',()=>loadPhoneFiles(fileCategory));
+el('phone-files-refresh').addEventListener('click', () => loadPhoneFiles(fileCategory, fileFolder, true));
 el('phone-files-details').addEventListener('click', () => openPhoneDetails(currentPhone()));
 el('phone-live-query').addEventListener('input', () => { browsePage = 0; renderPhoneResults(); });
 el('phone-live-prev').addEventListener('click', () => { browsePage = Math.max(0, browsePage - 1); renderPhoneResults(); });
 el('phone-live-next').addEventListener('click', () => { browsePage++; renderPhoneResults(); });
 const exportPhoneCategories = [
-  ['◈', 'Messages', 'message'],
-  ['♧', 'Call history', 'call_history'],
-  ['♙', 'Contacts', 'contact'],
-  ['▦', 'Apps', 'archive'],
-  ['↗', 'WhatsApp', 'whatsapp'],
-  ['□', 'Calendar', 'document', '.ics'],
+  ['chat', 'Messages', 'message'],
+  ['call', 'Call history', 'call_history'],
+  ['contacts', 'Contacts', 'contact'],
+  ['apps', 'Apps', 'archive'],
+  ['chat', 'WhatsApp', 'whatsapp'],
+  ['calendar', 'Calendar', 'document', '.ics'],
 ];
 
 function phoneStatus(phone) {
@@ -633,7 +734,9 @@ function capturePhoneCategory(phone, scope) {
   el('acquisition-device').replaceChildren(new Option(phone.name, phone.target));
   el('acquisition-scope-label').hidden = phone.transport === 'ios';
   el('acquisition-scope').value = scope;
+  syncAcquisitionSource();
   el('acquisition-status').textContent = `${phone.name} selected. Choose a destination to capture.`;
+  el('examine-capture').hidden = true;
   showCaptureTab('device');
   showView('capture');
 }
@@ -649,7 +752,8 @@ function phoneExportCategory(phone, category, query = '') {
 function phoneCategoryButton(symbol, title, detail, action) {
   const button = text('button', '', 'phone-category');
   button.dataset.action = '';
-  const icon = text('span', symbol, 'phone-category-icon');
+  const icon = text('span', '', 'phone-category-icon');
+  icon.append(menuIcon(symbol));
   icon.setAttribute('aria-hidden', 'true');
   button.append(icon, text('strong', title), text('small', detail));
   button.addEventListener('click', action);
@@ -673,9 +777,10 @@ function requestPhoneSpecs(phone, force = false) {
       ['Available RAM', memory && `${size(memory.available)} of ${size(memory.capacity)}`],
       ['Battery charge', battery == null ? null : `${battery}%`], ['Build', properties.build],
       ['Security patch', properties.security_patch], ['Connection', phone.transport === 'android' ? 'USB' : 'Paired Wi-Fi']];
-    describe('phone-live-specs', fields.filter(([, value]) => value != null && value !== ''));
+    const overview = new Set(['Model', 'Android version', 'Display', 'Battery charge']);
+    describe('phone-live-specs', fields.filter(([label, value]) => overview.has(label) && value != null && value !== ''));
     describe('phone-details-fields', [
-      ...fields, ['Device target', phone.target],
+      ...fields, ['Device target', phone.target], ['Encryption state', properties.encryption_state], ['Encryption type', properties.encryption_type], ['Verified boot', properties.verified_boot],
       ['Battery status', report.battery_status], ['Battery health', report.battery_health],
       ['Battery temperature', report.battery_temperature_c == null ? null : `${report.battery_temperature_c} °C`],
       ['Display density', report.display_density == null ? null : `${report.display_density} dpi`],
@@ -711,6 +816,7 @@ function openPhoneDetails(phone) {
 function renderPhoneDetails(phone) {
   const key = phone ? JSON.stringify([phoneKey(phone), phone.state]) : null;
   if (phonePanelKey !== key) {
+    stopPhoneScreen();
     phonePanelKey = key;
     phoneSpecsRequest = null;
     clearPhoneResults();
@@ -727,38 +833,78 @@ function renderPhoneDetails(phone) {
   el('phone-state').textContent = phoneStatus(phone);
   const android = readyPhone(phone) && phone.transport.startsWith('android');
   const usbAndroid = android && phone.transport === 'android';
+  const platform = phone.transport === 'ios' ? 'iOS' : 'Android';
+  const connection = phone.transport === 'android_wireless' ? 'Wi-Fi' : 'USB';
+  const identifier = phone.target ? ' · ID ending ' + phone.target.slice(-6) : '';
+  el('phone-identity').textContent = 'Selected device · ' + platform + ' · ' + connection + identifier;
+  el('phone-state').dataset.ready = String(readyPhone(phone));
+  el('phone-trash-help').hidden = !android;
+  const library = el('phone-library');
+  library.hidden = !android;
+  library.replaceChildren();
+  if (android) {
+    for (const [label, category] of livePhoneCategories.slice(0, 5)) {
+      const shortcut = text('button', '', 'library-shortcut');
+      shortcut.dataset.action = '';
+      shortcut.append(menuIcon(category), text('span', label));
+      shortcut.addEventListener('click', () => openPhoneFiles(phone, category));
+      library.append(shortcut);
+    }
+  }
+  el('phone-product-art').replaceChildren(productArt(phone));
+  el('toggle-screen').hidden = !readyPhone(phone);
+  el('enlarge-screen').hidden = !readyPhone(phone);
+  if (!liveSession) el('phone-art-caption').textContent = phone.photo ? phone.photo.credit + ' product image' : 'Model image unavailable';
   el('phone-drop-target').hidden = !usbAndroid;
   el('phone-open-details').hidden = !android;
+  const management = [];
   const actions = [];
+  if (phone.transport === 'ios' && phone.target) {
+    actions.push(phoneCategoryButton('files', 'Browse shared media', 'Open this iPhone or iPad over USB', () => window.openPortableIos(phone.target)));
+  }
   if (android) {
-    actions.push(phoneCategoryButton('▤', 'Browse files', 'Open file manager', () => openPhoneFiles(phone, 'files')));
-    actions.push(phoneCategoryButton('⊞', 'Backup device', 'Choose capture scope', () => capturePhoneCategory(phone, preferences.scope)));
-    actions.push(phoneCategoryButton('↓', 'Export shared files', 'Save a verified capture', () => capturePhoneCategory(phone, 'shared')));
+    actions.push(phoneCategoryButton('trash', 'Recently deleted', 'Find trashed files on this phone', () => openPhoneFiles(phone, 'trash')));
+    actions.push(phoneCategoryButton('hidden', 'Find hidden files', 'Search hidden files and folders', () => openPhoneFiles(phone, 'hidden')));
+    actions.push(phoneCategoryButton('files', 'Browse files', 'Open file manager', () => openPhoneFiles(phone, 'files')));
+    actions.push(phoneCategoryButton('automation','AI investigation','Run checks on this phone',()=>openAgent(phoneKey(phone))));
+    management.push(phoneCategoryButton('capture', 'Backup device', 'Choose capture scope', () => capturePhoneCategory(phone, preferences.scope)));
+    management.push(phoneCategoryButton('downloads', 'Export shared files', 'Save a verified capture', () => capturePhoneCategory(phone, 'shared')));
     if (usbAndroid) {
-      actions.push(phoneCategoryButton('↑', 'Quick transfer', 'Choose computer files', () => selectQuickTransfer(phone)));
-      actions.push(phoneCategoryButton('↗', 'Phone clone', 'Use this phone as source', () => {
+      management.push(phoneCategoryButton('upload', 'Quick transfer', 'Choose computer files', () => selectQuickTransfer(phone)));
+      management.push(phoneCategoryButton('transfer', 'Phone clone', 'Use this phone as source', () => {
         pendingCloneSource = phone.target;
         showView('transfer');
       }));
     }
-    actions.push(phoneCategoryButton('▯', 'Screen mirror', 'Open dedicated window', () => openMirrorTool(phone.transport)));
-    actions.push(phoneCategoryButton('◇', 'Phone companion', 'Restore an archive', () => el('phone-companion-dialog').showModal()));
+    management.push(phoneCategoryButton('mirror', 'Screen mirror', 'Open dedicated window', () => run('Opening the selected screen…', () => invoke('open_phone_window', {transport:phone.transport,id:phone.target,category:'mirror'}))));
+    management.push(phoneCategoryButton('apps', 'Phone companion', 'Inspect files and restore backups', () => el('phone-companion-dialog').showModal()));
   } else if (readyPhone(phone) && phone.transport === 'ios') {
-    actions.push(phoneCategoryButton('↓', 'iOS backup', 'Collect device backup', () => capturePhoneCategory(phone, 'shared')));
-    actions.push(phoneCategoryButton('◈', 'iPhone & iPad service', 'Check boot mode', () => showView('service-ios')));
+    management.push(phoneCategoryButton('downloads', 'iOS backup', 'Collect device backup', () => capturePhoneCategory(phone, 'shared')));
+    management.push(phoneCategoryButton('service', 'iPhone & iPad service', 'Check boot mode', () => showView('service-ios')));
   } else {
-    actions.push(phoneCategoryButton('▯', 'Authorize phone', 'Connection instructions', () => openPhoneAuthorization(phone)));
+    management.push(phoneCategoryButton('phone', 'Authorize phone', 'Connection instructions', () => openPhoneAuthorization(phone)));
   }
-  actions.push(phoneCategoryButton('▧', 'WhatsApp exports', 'Read exported chat text', () => {
+  actions.push(phoneCategoryButton('chat', 'WhatsApp exports', 'Read exported chat text', () => {
     el('record-kind').value = 'whatsapp_export';
     el('record-kind').dispatchEvent(new Event('change'));
     showView('records-review');
   }));
-  actions.push(phoneCategoryButton('⌕', 'Data recovery', 'Scan an image or export', () => showView('scan')));
-  actions.push(phoneCategoryButton('≡', 'Backup history', 'Review saved captures', () => {
+  if (readyPhone(phone)) {
+    actions.push(phoneCategoryButton('scan', 'Data recovery', 'Choose a scan for this phone', () => {
+      scanPhoneKey = phoneKey(phone);
+      el('scan-source').value = 'phone';
+      scanSourceChanged();
+      showView('scan');
+    }));
+  }
+  management.push(phoneCategoryButton('logs', 'Backup history', 'Review saved captures', () => {
     showCaptureTab('history');
     showView('capture');
   }));
+  if (android || (readyPhone(phone) && phone.transport === 'ios')) {
+    management.push(phoneCategoryButton('logs','Device terminal','Run diagnostics and view the log',()=>openTerminal(phone)));
+  }
+  el('phone-management').replaceChildren(...management);
   el('phone-quick-actions').replaceChildren(...actions);
   el('phone-export-categories').replaceChildren(...exportPhoneCategories.map(([symbol, title, category, query]) =>
     phoneCategoryButton(symbol, title, 'Open from an export', () => phoneExportCategory(phone, category, query))));
@@ -769,19 +915,184 @@ el('phone-refresh-specs').addEventListener('click', () => requestPhoneSpecs(curr
 el('phone-open-details').addEventListener('click', () => openPhoneDetails(currentPhone()));
 el('phone-drop-target').addEventListener('click', () => selectQuickTransfer(currentPhone()));
 
+function stopPhoneScreen() {
+  clearTimeout(liveSession?.timer);
+  liveSession = null;
+  const frame = el('phone-screen-frame');
+  frame.hidden = true;
+  frame.removeAttribute('src');
+  el('phone-product-art').hidden = false;
+  el('toggle-screen').textContent = 'Show live screen';
+  const phone = currentPhone();
+  el('phone-art-caption').textContent = phone?.photo ? phone.photo.credit + ' product image' : 'Model image unavailable';
+}
+
+el('toggle-screen').addEventListener('click', async () => {
+  if (liveSession) { stopPhoneScreen(); return; }
+  const phone = currentPhone();
+  if (!readyPhone(phone || {})) return;
+  const session = {};
+  liveSession = session;
+  el('toggle-screen').textContent = 'Stop live screen';
+  el('phone-art-caption').textContent = 'Reading screen…';
+  async function refresh() {
+    try {
+      const url = await invoke('read_screen_frame', {transport:phone.transport, id:phone.target});
+      if (liveSession !== session) return;
+      const frame = el('phone-screen-frame');
+      frame.src = url;
+      frame.hidden = false;
+      el('phone-product-art').hidden = true;
+      el('phone-art-caption').textContent = 'Live screen · periodic refresh';
+      session.timer = setTimeout(refresh, 2000);
+    } catch (error) {
+      if (liveSession !== session) return;
+      stopPhoneScreen();
+      status(String(error), 'error');
+    }
+  }
+  await refresh();
+});
+function enlargePhone(){
+  const phone=currentPhone();
+  if(!phone || !readyPhone(phone))return;
+  run('Opening enlarged live screen…',async()=>{
+    await invoke('open_phone_window',{transport:phone.transport,id:phone.target,category:'live-screen'});
+    stopPhoneScreen();
+  });
+}
+el('enlarge-screen').addEventListener('click',enlargePhone);
+el('phone-screen-frame').addEventListener('click',enlargePhone);
+el('phone-screen-frame').addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();enlargePhone();}});
+let enlargedSession=null;
+function pauseEnlarged(message='Preview paused.'){
+  clearTimeout(enlargedSession?.timer);enlargedSession=null;
+  const image=el('live-window-image');image.removeAttribute('src');image.hidden=true;
+  el('live-window-toggle').textContent='Resume';
+  el('live-window-status').textContent=message;
+}
+function startEnlarged(){
+  if(!phoneBinding || enlargedSession || document.hidden)return;
+  const session={};enlargedSession=session;
+  const image=el('live-window-image'),stage=el('live-window-stage');
+  el('live-window-toggle').textContent='Pause';
+  async function refresh(){
+    try{
+      const edge=Math.ceil(Math.max(stage.clientWidth,stage.clientHeight)*(window.devicePixelRatio||1));
+      const frame=await invoke('read_screen_frame',{...phoneBinding,edge:Math.min(2048,edge)});
+      if(enlargedSession!==session)return;
+      image.src=frame;image.hidden=false;
+      el('live-window-status').textContent='';
+      session.timer=setTimeout(refresh,900);
+    }catch(error){if(enlargedSession===session)pauseEnlarged(String(error));}
+  }
+  refresh();
+}
+el('live-window-toggle').addEventListener('click',()=>enlargedSession?pauseEnlarged():startEnlarged());
+el('live-window-full').addEventListener('click',async()=>{
+  try{const native=window.__TAURI__.window.getCurrentWindow();await native.setFullscreen(!(await native.isFullscreen()));}
+  catch(error){status(String(error),'error');}
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden && enlargedSession)pauseEnlarged();});
+window.addEventListener('pagehide',()=>{if(enlargedSession)pauseEnlarged();});
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPhoneScreen(); });
+window.addEventListener('pagehide', stopPhoneScreen);
+
 function phoneKey(phone) { return JSON.stringify([phone.transport, phone.target, phone.name]); }
 
 function matchesPhoneBinding(phone) {
   return !phoneBinding || (phone.transport === phoneBinding.transport && phone.target === phoneBinding.id);
 }
 
+let scanPhoneKey = '';
+function renderScanTarget() {
+  const slot=sourceSlot(), target=el('active-scan-target');
+  if (slot !== 'phone') {
+    const label=el('scan-source').selectedOptions[0].textContent;
+    const selection=selections.get(slot);
+    target.textContent=selection ? label + ' · ' + selection.name : 'No '+label.toLowerCase()+' selected.';
+    return;
+  }
+  const phones=[...usbPhones,...wirelessPhones].filter(p => readyPhone(p) && matchesPhoneBinding(p));
+  const select=el('scan-phone');
+  if (!phones.some(p=>phoneKey(p)===scanPhoneKey)) scanPhoneKey=phones.find(p=>phoneKey(p)===selectedPhone) ? selectedPhone : phones.length===1 ? phoneKey(phones[0]) : '';
+  select.replaceChildren(new Option('Choose a phone',''), ...phones.map(p=>new Option(p.name+' · '+p.target.slice(-6),phoneKey(p))));
+  select.value=scanPhoneKey;
+  const phone=phones.find(p=>phoneKey(p)===scanPhoneKey);
+  target.textContent=phone ? phone.name+' · '+phoneStatus(phone)+' · ID ending '+phone.target.slice(-6) : 'No phone selected.';
+  const actions=el('scan-phone-actions');
+  actions.replaceChildren();
+  if (!phone) return;
+  if (phone.transport==='ios') actions.append(phoneCategoryButton('capture','Acquire iOS backup','Collect a trusted backup',()=>capturePhoneCategory(phone,'shared')));
+  else for (const [label,category] of [['Recently deleted','trash'],['Scan hidden files','hidden'],['Find encrypted files','encrypted'],['Thumbnail caches','thumbnails'],['Browse folders','files'],['Find photos','photos'],['Find documents','documents']]) {
+    actions.append(phoneCategoryButton(category,label,'',()=>openPhoneFiles(phone,category)));
+  }
+}
+el('scan-phone').addEventListener('change',()=>{scanPhoneKey=el('scan-phone').value;renderScanTarget();});
+el('refresh-scan-phones').addEventListener('click',()=>run('Detecting phones…',async()=>{await loadPhones();renderScanTarget();}));
+document.addEventListener('selection-changed',renderScanTarget);
+document.addEventListener('view-changed',event=>{if(event.detail==='scan')renderScanTarget();});
+let agentTarget = 'image';
+let displayedAgentSource;
+function agentSourceIdentity() {
+  return agentTarget === 'image' ? selections.get('image') : agentTarget;
+}
+function agentPhones(){return [...usbPhones,...wirelessPhones].filter(p=>readyPhone(p) && matchesPhoneBinding(p) && p.transport.startsWith('android'));}
+function syncAgent(){
+  const picker=el('agent-target'), phones=agentPhones();
+  if(agentTarget!=='image' && !phones.some(p=>phoneKey(p)===agentTarget))agentTarget='';
+  picker.replaceChildren(new Option('Choose a source',''),new Option('Disk image · '+(selections.get('image')?.name || 'choose a file'),'image'),...phones.map(p=>new Option(p.name+' · '+p.target.slice(-6),phoneKey(p))));
+  picker.value=agentTarget;
+  const source = agentSourceIdentity();
+  if (source !== displayedAgentSource) {
+    displayedAgentSource = source;
+    el('agent-result').textContent = '';
+  }
+  const provider=el('agent-provider').value;
+  el('agent-model-row').hidden=provider==='standard';
+  el('agent-model-note').hidden=provider==='standard';
+  el('agent-connection').hidden=provider!=='compatible';
+  el('agent-method').textContent=agentTarget==='image'?'Checks validated media signatures and FAT32 deleted entries at offset zero.':agentTarget?'Lists shared files and checks for hidden files, trash and encrypted filenames.':'Select the source to examine.';
+}
+function openAgent(key){agentTarget=key;syncAgent();showView('automation');}
+function indexDetectedPhone(phone) {
+  const inventory = phone.transport === 'android' ? usbPhones : wirelessPhones;
+  const index = inventory.findIndex(candidate => candidate.target === phone.target);
+  if (index === -1) inventory.push(phone);
+  else inventory[index] = phone;
+  return phoneKey(phone);
+}
+el('scan-to-agent').addEventListener('click',()=>openAgent(sourceSlot()==='phone'?scanPhoneKey:'image'));
+el('agent-target').addEventListener('change',()=>{agentTarget=el('agent-target').value;el('agent-result').textContent='';syncAgent();});
+el('agent-provider').addEventListener('change',syncAgent);
+el('agent-refresh').addEventListener('click',()=>run('Detecting phones…',async()=>{await loadPhones();syncAgent();}));
+el('agent-pick').addEventListener('click',()=>run('Choosing an image…',async()=>{
+  const chosen=await invoke('pick_source',{slot:'image'}); if(chosen){agentTarget='image';setSelection('image',chosen,'image-name','Choose an image');resetScan();el('agent-result').textContent='';syncAgent();}
+}));
+el('agent-run').addEventListener('click',()=>run('Running the investigation…',async()=>{
+  el('agent-result').textContent='';
+  const phone=agentPhones().find(p=>phoneKey(p)===agentTarget);
+  if(!phone && (agentTarget!=='image' || !selections.has('image')))throw Error('Choose an evidence source first.');
+  const provider=el('agent-provider').value;
+  const model=provider==='standard'?null:{name:el('agent-model').value.trim(),endpoint:provider==='compatible'?el('agent-url').value.trim():null,token:provider==='compatible'?(el('agent-token').value||null):null};
+  if(model && !model.name)throw Error('Enter the model ID.');
+  if(provider==='compatible' && !model.endpoint)throw Error('Enter the chat completions URL.');
+  const startedSource = agentSourceIdentity();
+  const result=await invoke('run_investigation',{target:phone?{kind:'android',transport:phone.transport,id:phone.target}:{kind:'image'},model,recover:el('agent-save').checked});
+  if(result && startedSource === agentSourceIdentity())el('agent-result').textContent=result.checks.map(c=>words(c.check)+' · '+(c.status||c.matches+' matches')+(c.partial?' (partial)':'')).join(' | ')+' · '+result.verified_copies+' verified copies · '+result.output;
+}));
+document.addEventListener('selection-changed',syncAgent);
+document.addEventListener('view-changed',event=>{if(event.detail==='automation')syncAgent();});
 function renderPhones() {
+  renderScanTarget();
+  syncAgent();
+  el('batch-open').hidden=Boolean(phoneBinding);
   const phones = (phoneMode === 'usb' ? usbPhones : wirelessPhones).filter(matchesPhoneBinding);
-  if (selectedPhone && !phones.some(phone => phoneKey(phone) === selectedPhone)) selectedPhone = null;
+  // Retain the chosen identity through disconnection so another phone never silently takes its place.
   if (!selectedPhone && phones.length === 1) selectedPhone = phoneKey(phones[0]);
   const current = phones.find(phone => phoneKey(phone) === selectedPhone);
   const showChooser = !phoneBinding && (phoneChooserOpen || !current || !readyPhone(current));
-  el('phone-card-list').hidden = !showChooser;
+  el('phone-card-list').hidden = !showChooser || !phones.length;
   el('phone-mode-switch').hidden = !showChooser;
   el('choose-phone').hidden = Boolean(phoneBinding) || !current || !readyPhone(current);
   el('open-phone-window').hidden = Boolean(phoneBinding) || !current || !readyPhone(current);
@@ -790,34 +1101,44 @@ function renderPhones() {
   el('my-devices-title').textContent = phoneBinding ? 'Phone workspace' : 'My devices';
   el('phone-count').textContent = phoneBinding
     ? current && readyPhone(current) ? `Assigned to ${current.name}` : boundInventoryLoaded ? 'Reconnect the assigned phone and refresh.' : 'Checking the assigned phone…'
-    : `${number.format(phones.length)} ${mode} ${phones.length === 1 ? 'device' : 'devices'} detected`;
-  const add = text('button', '', 'phone-card phone-card-add');
-  add.dataset.action = '';
-  add.append(text('span', '+', 'phone-screen'), text('strong', 'Add device'), text('small', 'Connection setup'));
-  add.addEventListener('click', () => openPhoneSetup());
+    : selectedPhone && !current ? 'The selected phone disconnected. Reconnect it or choose another device.'
+    : current ? number.format(phones.length) + ' ' + mode + (phones.length === 1 ? ' device connected' : ' devices connected')
+    : phones.length ? `${number.format(phones.length)} ${mode} devices · Select the phone to work with.`
+    : phonesLoaded ? (phoneMode === 'usb' ? 'Check the USB file browser for phones in File transfer mode.' : 'No wireless phones detected') : 'Checking connected devices…';
   const select = phone => {
     phoneMode = phone.transport === 'android_wireless' ? 'wireless' : 'usb';
     selectedPhone = phoneKey(phone);
+    setupRequested = false;
     phoneChooserOpen = false;
     if (el('my-devices').hidden) showView('my-devices');
     renderPhones();
     controls();
   };
-  el('phone-card-list').replaceChildren(add, ...phones.map(phone => {
-    const tile = text('button', '', 'phone-card');
+  const card = phone => {
+    const tile = text('button', '', 'inventory-device');
     tile.dataset.action = '';
     tile.setAttribute('aria-pressed', String(current === phone));
-    const art = text('span', '', `phone-screen ${phone.transport === 'ios' ? 'ios' : ''}`);
-    art.setAttribute('aria-hidden', 'true');
-    tile.append(art, text('strong', phone.name), text('small', phoneStatus(phone)));
+    const art = text('span', '', 'inventory-art');
+    art.append(productArt(phone));
+    const info = text('span', '', 'inventory-label');
+    const idHint = phone.target ? ' · ID ending ' + phone.target.slice(-6) : '';
+    info.append(text('strong', phone.name), text('small', phoneStatus(phone) + idHint));
+    tile.append(art, info);
     tile.addEventListener('click', () => {
       select(phone);
       if (!readyPhone(phone)) openPhoneAuthorization(phone);
     });
     return tile;
-  }));
+  };
+  el('phone-card-list').replaceChildren(...phones.map(card));
+  const homePhones = [...usbPhones, ...wirelessPhones].filter(matchesPhoneBinding);
+  el('home-phones').replaceChildren(...(homePhones.length ? homePhones.map(card) : [
+    text('p', phonesLoaded ? 'No phones detected. Connect a phone or select a saved source.' : 'Checking connections…', 'muted')
+  ]));
+  el('add-phone').hidden = Boolean(phoneBinding);
   el('phone-sidebar').replaceChildren(...[...usbPhones, ...wirelessPhones].filter(matchesPhoneBinding).map(phone => {
-    const item = text('button', phone.name);
+    const item = text('button', '', 'phone-sidebar-device');
+    item.append(menuIcon('phone'), text('span', phone.name));
     item.dataset.action = '';
     if (phone === current && !el('my-devices').hidden) item.setAttribute('aria-current', 'true');
     item.addEventListener('click', () => {
@@ -825,19 +1146,23 @@ function renderPhones() {
       if (!readyPhone(phone)) openPhoneAuthorization(phone);
     });
     if (phone !== current || el('my-devices').hidden || !readyPhone(phone) || !phone.transport.startsWith('android')) return [item];
-    return [item, ...livePhoneCategories.map(([symbol, title, category]) => {
+    return [item, ...livePhoneCategories.map(([title, category]) => {
       const shortcut = text('button', '', 'phone-sidebar-category');
       shortcut.dataset.action = '';
-      shortcut.append(text('span', symbol, 'phone-sidebar-icon'), text('span', title));
+      shortcut.dataset.category = category;
+      const icon = text('span', '', 'phone-sidebar-icon');
+      icon.append(menuIcon(category));
+      shortcut.append(icon, text('span', title));
       shortcut.addEventListener('click', () => openPhoneFiles(phone, category));
       return shortcut;
     })];
   }).flat());
   el('phone-usb-mode').setAttribute('aria-pressed', String(phoneMode === 'usb'));
   el('phone-wireless-mode').setAttribute('aria-pressed', String(phoneMode === 'wireless'));
-  el('phone-usb-setup').hidden = phoneMode !== 'usb' || Boolean(current && readyPhone(current));
+  el('phone-usb-setup').hidden = phoneMode !== 'usb' || (phones.some(readyPhone) && !setupRequested);
   el('phone-wireless-setup').hidden = phoneMode !== 'wireless' || (!showChooser && !(phoneBinding && !current));
   renderPhoneDetails(current);
+  window.syncPortableBrowser?.(current);
 }
 
 el('open-phone-window').addEventListener('click', () => {
@@ -853,7 +1178,9 @@ el('choose-phone').addEventListener('click', () => {
   controls();
 });
 
+el('add-phone').addEventListener('click', openPhoneSetup);
 function openPhoneSetup() {
+  setupRequested = true;
   phoneChooserOpen = true;
   renderPhones();
   const panel = el(`phone-${phoneMode}-setup`);
@@ -862,8 +1189,9 @@ function openPhoneSetup() {
 }
 
 function applyUsbInventory(inventory) {
-  const changed = JSON.stringify(usbPhones) !== JSON.stringify(inventory.phones);
-  usbPhones = inventory.phones;
+  const phones = inventory.phones.map(presentPhone);
+  const changed = JSON.stringify(usbPhones) !== JSON.stringify(phones);
+  usbPhones = phones;
   const notes = [inventory.android_error, inventory.usb_error];
   const windows = navigator.userAgent.includes('Windows');
   const linux = navigator.userAgent.includes('Linux');
@@ -884,7 +1212,7 @@ async function loadPhones() {
     applyUsbInventory(await invoke('discover_phones'));
   } else {
     const detected = await invoke('list_acquisition_devices', {transport: 'android_wireless'});
-    wirelessPhones = detected.map(phone => ({name: phone.model?.replaceAll('_', ' ') || 'Android phone', transport: 'android_wireless', state: phone.state, target: phone.id}));
+    wirelessPhones = detected.map(phone => presentPhone({model:phone.model, name: phone.model?.replaceAll('_', ' ') || 'Android phone', transport: 'android_wireless', state: phone.state, target: phone.id}));
   }
   if (phoneBinding) boundInventoryLoaded = true;
   renderPhones();
@@ -960,15 +1288,106 @@ el('wifi-connect').addEventListener('click', () => run('Connecting to Android Wi
 }));
 renderPhones();
 
+function syncAcquisitionSource() {
+  const select = el('acquisition-transport');
+  const source = select.value.startsWith('android') ? 'android' : select.value;
+  syncBackupOptions();
+  el('acquisition-form').hidden = !source;
+  el('acquisition-method').textContent = {android:'Android shared files and device information',ios:'iPhone or iPad logical backup',camera:'Camera file collection'}[source] || '';
+  el('acquisition-connection-label').hidden = source !== 'android';
+  el('acquisition-scope-label').hidden = source !== 'android';
+  for (const option of select.options) option.hidden = !option.value.startsWith('android');
+  for (const button of document.querySelectorAll('.acquisition-sources button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.sourceRoute === source));
+    button.hidden = Boolean(phoneBinding && button.dataset.sourceRoute !== source);
+  }
+}
+let activeAnalysis = 'evidence-input';
+function showAnalysisPanel(id) {
+  activeAnalysis = id;
+  for (const panel of document.querySelectorAll('#forensics > section[tabindex]')) {
+    const needsFile = !['artifact-analysis','sqlite-analysis'].includes(id);
+    panel.hidden = panel.id !== id && !(needsFile && panel.id === 'evidence-input');
+  }
+  for (const button of document.querySelectorAll('#forensics [data-forensic-route]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.forensicRoute === id));
+  }
+}
+function openAnalysis(id) {
+  if (id !== activeAnalysis) {
+    el('evidence-output').hidden = true;
+    el('external-forensic-result').hidden = true;
+  }
+  showAnalysisPanel(id);
+  showView('forensics');
+  el(id).focus({preventScroll:true});
+  const source = el('evidence-input');
+  const focus = !selections.has('evidence') && !source.hidden ? source : el(id);
+  focus.scrollIntoView({block:'nearest'});
+}
+for (const button of document.querySelectorAll('[data-forensic-route]')) {
+  button.addEventListener('click', () => openAnalysis(button.dataset.forensicRoute));
+}
+for (const button of document.querySelectorAll('[data-source-route]')) {
+  button.addEventListener('click', () => {
+    const source = button.dataset.sourceRoute;
+    if (source === 'image') return openAnalysis('evidence-input');
+    if (source === 'folder') {
+      el('scan-source').value = 'folder';
+      scanSourceChanged();
+      return showView('scan');
+    }
+    if (phoneBinding && !phoneBinding.transport.startsWith(source)) {
+      status('Open the main evidence workspace to acquire a different device.', 'error');
+      return;
+    }
+    el('acquisition-transport').value = phoneBinding?.transport || source;
+    el('acquisition-device').replaceChildren(new Option('Detecting devices…', ''));
+    el('acquisition-status').textContent = 'Detecting devices…';
+    showCaptureTab('device');
+    showView('capture');
+  });
+}
 el('acquisition-transport').addEventListener('change', () => {
+  syncAcquisitionSource();
   el('acquisition-device').replaceChildren(new Option('Refresh to detect devices', ''));
   el('acquisition-scope-label').hidden = !el('acquisition-transport').value.startsWith('android');
   el('acquisition-status').textContent = 'Detect connected devices for this transport.';
   window.syncWorkspaceControls();
 });
-el('acquisition-device').addEventListener('change', () => {
-  el('start-acquisition').disabled = busy || !el('acquisition-device').value;
-});
+const backupFolders = [
+  ['camera','camera','Camera roll','DCIM'], ['pictures','photos','Pictures','Pictures'],
+  ['movies','videos','Movies','Movies'], ['music','music','Music','Music'],
+  ['documents','documents','Documents','Documents'], ['downloads','downloads','Downloads','Download'],
+  ['device_info','phone','Device details','Model and Android version'],
+];
+for (const [scope, icon, name, description] of backupFolders) {
+  const card = text('label', '', 'backup-option');
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.value = scope;
+  checkbox.addEventListener('change', controls);
+  const symbol = text('span', '', 'workflow-icon');
+  symbol.append(menuIcon(icon));
+  const caption = text('span', '');
+  caption.append(text('strong', name), text('small', description));
+  card.append(checkbox, symbol, caption);
+  el('capture-folder-options').append(card);
+}
+function syncBackupOptions() {
+  const connection = el('acquisition-transport').value;
+  const android = connection.startsWith('android');
+  el('capture-folders').hidden = !android || el('acquisition-scope').value !== 'selected_folders';
+  el('acquisition-content-note').textContent = android
+    ? 'Android backup copies readable shared files and can include device details.'
+    : connection === 'ios' ? 'A trusted iPhone or iPad supplies the logical backup. The device determines which data it includes.' : '';
+}
+el('acquisition-scope').addEventListener('change', () => { syncBackupOptions(); controls(); });
+el('acquisition-device').addEventListener('change', () => controls());
+el('capture-preferences').onclick = () => {
+  showView('settings');
+  el('settings-scope').focus();
+};
 function showCaptureTab(tab) {
   for (const button of document.querySelectorAll('[data-capture-tab]')) {
     const active = button.dataset.captureTab === tab;
@@ -979,7 +1398,7 @@ function showCaptureTab(tab) {
 for (const button of document.querySelectorAll('[data-capture-tab]')) {
   button.addEventListener('click', () => {
     showCaptureTab(button.dataset.captureTab);
-    if (button.dataset.captureTab === 'device' && !el('acquisition-device').value) {
+    if (button.dataset.captureTab === 'device' && el('acquisition-transport').value && !el('acquisition-device').value) {
       run('Checking connected devices…', detectAcquisitionDevices);
     }
   });
@@ -991,7 +1410,7 @@ async function detectAcquisitionDevices() {
   const transport = el('acquisition-transport').value;
   const devices = await invoke('list_acquisition_devices', {transport});
   const options = devices.filter(device => !phoneBinding || (device.id === phoneBinding.id && transport === phoneBinding.transport)).map(device => {
-    const option = new Option([device.model?.replaceAll('_',' '), device.id, words(device.state)].filter(Boolean).join(' · '), device.id);
+    const option = new Option([modelIdentity(device.model)?.label || device.model?.replaceAll('_',' '), device.id, words(device.state)].filter(Boolean).join(' · '), device.id);
     option.disabled = !['device', 'attached'].includes(device.state);
     return option;
   });
@@ -1009,11 +1428,23 @@ el('start-acquisition').addEventListener('click', () => run('Capturing and verif
   const result = await invoke('capture_usb_device', {
     transport: el('acquisition-transport').value,
     id: el('acquisition-device').value,
-    scope: el('acquisition-scope').value
+    scope: el('acquisition-scope').value === 'selected_folders' ? 'shared' : el('acquisition-scope').value,
+    scopes: el('capture-folders').hidden ? null
+      : Array.from(el('capture-folder-options').querySelectorAll('input:checked'), input => input.value)
   });
   if (!result) return '';
   el('acquisition-status').textContent = `Saved ${number.format(result.files)} verified files · ${size(result.bytes)} · ${result.output}`;
-  return 'USB capture saved with its SHA-256 manifest.';
+  el('examine-capture').hidden = false;
+  return 'Capture saved with its SHA-256 manifest.';
+}));
+
+el('examine-capture').addEventListener('click', () => run('Opening captured files…', async () => {
+  const {slot,selection} = await invoke('select_recent_capture');
+  el('scan-source').value = slot;
+  setSelection(slot,selection,'catalogue-source-name','Select a capture.');
+  scanSourceChanged();
+  showView('scan');
+  return 'Capture selected. Choose the categories to examine.';
 }));
 
 el('choose-history').addEventListener('click', () => run('Opening backup history…', async () => {
@@ -1042,6 +1473,14 @@ el('choose-history').addEventListener('click', () => run('Opening backup history
   return '';
 }));
 
+async function readAndroidTargets(transport) {
+  const devices = await invoke('list_acquisition_devices', {transport});
+  return devices.filter(device => device.state === 'device').map(device => presentPhone({
+    state: device.state, model: device.model, transport, target: device.id,
+    name: device.model?.replaceAll('_', ' ') || device.id,
+  })).filter(matchesPhoneBinding);
+}
+
 async function refreshAndroidService() {
   const transport = el('service-android-transport').value;
   const select = el('service-android-device');
@@ -1051,10 +1490,7 @@ async function refreshAndroidService() {
   servicePhones = [];
   el('service-android-state').textContent = 'Checking connection…';
   try {
-    const devices = await invoke('list_acquisition_devices', {transport});
-    servicePhones = devices.filter(device => device.state === 'device').map(device => ({
-      transport, target: device.id, name: device.model?.replaceAll('_', ' ') || device.id,
-    }));
+    servicePhones = await readAndroidTargets(transport);
     select.append(...servicePhones.map(phone => new Option(`${phone.name} · ${phone.target}`, phone.target)));
     if (servicePhones.some(phone => phone.target === previous)) select.value = previous;
     else if (servicePhones.length === 1) select.value = servicePhones[0].target;
@@ -1088,6 +1524,26 @@ el('service-capture').addEventListener('click', () => {
   const phone = servicePhones.find(phone => phone.target === el('service-android-device').value);
   if (phone) capturePhoneCategory(phone, preferences.scope);
 });
+for (const [id, action] of [
+  ['service-browse', phone => openPhoneFiles(phone, 'files')],
+  ['service-trash', phone => openPhoneFiles(phone, 'trash')],
+  ['service-terminal', openTerminal],
+  ['service-agent', phone => {
+    el('agent-save').checked = true;
+    openAgent(indexDetectedPhone(phone));
+  }],
+]) {
+  el(id).onclick = () => {
+    const phone = servicePhones.find(phone => phone.target === el('service-android-device').value);
+    if (phone) action(phone);
+  };
+}
+el('service-group-scan').onclick = () => openBatch(servicePhones, 'scan');
+el('repair-to-recovery').onclick = () => {
+  el('agent-save').checked = true;
+  openAgent('image');
+  if (!phonesLoaded) run('Detecting connected phones…', loadPhones);
+};
 pick('pick-firmware', 'firmware', 'firmware-name', () => {});
 el('save-firmware-plan').addEventListener('click', () => run('Checking the selected firmware image…', async () => {
   const value = name => el(`firmware-${name}`).value.trim();
@@ -1160,7 +1616,7 @@ async function loadMirrorDevices() {
   const previous = select.value;
   const transport = el('mirror-transport').value;
   const devices = await invoke('list_acquisition_devices', {transport});
-  const authorized = devices.filter(device => device.state === 'device');
+  const authorized = devices.filter(device => device.state === 'device' && (!phoneBinding || (phoneBinding.id === device.id && phoneBinding.transport === transport)));
   select.replaceChildren(new Option('Choose an authorized Android phone', ''));
   select.append(...authorized.map(device => new Option([device.model, device.id].filter(Boolean).join(' · '), device.id)));
   if (authorized.some(device => device.id === previous)) select.value = previous;
@@ -1202,26 +1658,115 @@ setInterval(async () => {
   } catch {}
 }, 1500);
 
-pick('pick-record-file', 'artifact', 'record-file-name', () => { el('record-results').hidden = true; });
-el('record-kind').addEventListener('change', () => { el('record-results').hidden = true; });
-el('read-records').addEventListener('click', () => run('Reading the selected export…', async () => {
+function clearChatRecords() {
+  chatRecords = null;
   el('record-results').hidden = true;
-  const report = await invoke('inspect_export_records', {kind: el('record-kind').value});
+}
+pick('pick-record-file', 'artifact', 'record-file-name', clearChatRecords);
+el('record-kind').addEventListener('change', () => { clearChatRecords(); controls(); });
+function renderChatRecords() {
+  if (!chatRecords) return;
+  const report = chatRecords;
+  const query = el('record-query').value.toLocaleLowerCase();
+  const records = report.records.filter(record => !query ||
+    Object.values(record).some(value => String(value ?? '').toLocaleLowerCase().includes(query)));
   const fields = Object.keys(report.records[0] || {});
   const head = document.createElement('thead');
   const row = document.createElement('tr');
   row.append(...fields.map(field => text('th', words(field))));
   head.append(row);
   const body = document.createElement('tbody');
-  body.append(...report.records.map(record => {
+  body.append(...records.map(record => {
     const row = document.createElement('tr');
     row.append(...fields.map(field => text('td', record[field] == null ? '' : String(record[field]))));
     return row;
   }));
   el('record-table').replaceChildren(head, body);
-  el('record-summary').textContent = `${number.format(report.records.length)} records${report.has_more ? ' · preview limited' : ''} · SHA-256 ${report.source_sha256}`;
+  el('record-summary').textContent = `${number.format(records.length)} shown of ${number.format(report.records.length)} imported records${report.has_more ? ' · import limited to 1,000 records' : ''} · Time format ${report.time_encoding} · Source SHA-256 ${report.source_sha256}`;
   el('record-results').hidden = false;
+}
+el('record-query').addEventListener('input', renderChatRecords);
+el('read-records').addEventListener('click', () => run('Reading the selected export…', async () => {
+  clearChatRecords();
+  chatRecords = await invoke('inspect_export_records', {kind: el('record-kind').value});
+  renderChatRecords();
   return '';
+}));
+el('save-records').addEventListener('click', () => run('Choose where to save the imported records…', async () => {
+  const saved = await invoke('save_report', {kind:'artifact'});
+  return saved ? `Saved ${saved}.` : '';
+}));
+for (const [id, slot, label] of [
+  ['pick-chat-backup', 'chat_backup', 'chat-backup-name'],
+  ['pick-chat-key', 'chat_key', 'chat-key-name']
+]) pick(id, slot, label, () => { el('chat-decryption-result').hidden = true; });
+el('decrypt-chat').addEventListener('click', () => run('Decrypting and verifying the supplied WhatsApp backup…', async () => {
+  el('chat-decryption-result').hidden = true;
+  const result = await invoke('decrypt_whatsapp');
+  if (!result) return '';
+  clearChatRecords();
+  selections.set('artifact', result.selection);
+  el('record-file-name').textContent = result.selection.name;
+  el('record-kind').value = 'whatsapp_database';
+  el('chat-decryption-result').textContent = `Verified SQLite database saved to ${result.database}. Select Read records to inspect a supported WhatsApp schema.`;
+  el('chat-decryption-result').hidden = false;
+  return 'Backup decrypted and verified.';
+}));
+
+let doctorPhones = [];
+async function refreshDoctorPhones() {
+  const picker = el('doctor-phone');
+  const previous = picker.value;
+  const transports = phoneBinding ? [phoneBinding.transport] : ['android', 'android_wireless'];
+  const results = await Promise.allSettled(transports.filter(t => t.startsWith('android')).map(readAndroidTargets));
+  doctorPhones = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  picker.replaceChildren(new Option('Choose an authorized phone', ''),
+    ...doctorPhones.map(phone => new Option(phone.name + ' · ' + phone.target, phoneKey(phone))));
+  if (doctorPhones.some(phone => phoneKey(phone) === previous)) picker.value = previous;
+  else if (doctorPhones.length === 1) picker.value = phoneKey(doctorPhones[0]);
+  const failed = results.some(result => result.status === 'rejected');
+  el('doctor-phone-status').textContent = doctorPhones.length
+    ? `${doctorPhones.length} authorized Android ${doctorPhones.length === 1 ? 'phone' : 'phones'}${failed ? ' · One connection check failed' : ''}`
+    : failed ? 'Connection check failed. Check ADB and refresh.' : 'No authorized Android phones detected.';
+}
+
+el('doctor-refresh-phones').onclick = () => run('Detecting Android phones…', refreshDoctorPhones);
+el('doctor-phone').onchange = controls;
+el('doctor-scan-phone').onclick = () => {
+  const phone = doctorPhones.find(phone => phoneKey(phone) === el('doctor-phone').value);
+  if (!phone) return;
+  scanPhoneKey = indexDetectedPhone(phone);
+  el('scan-source').value = 'phone';
+  scanSourceChanged();
+  showView('scan');
+};
+el('doctor-group-scan').onclick = () => openBatch(doctorPhones, 'scan');
+
+el('run-doctor').addEventListener('click', () => run('Checking mobile tools and phone authorization…', async () => {
+  doctorReady = false;
+  el('doctor-results').hidden = true;
+  const diagnosis = await invoke('device_doctor');
+  el('doctor-checks').replaceChildren(...diagnosis.checks.map(check => {
+    const card = text('article', '', 'card');
+    card.append(text('h3', words(check.code)), text('p', check.explanation), text('p', check.next_step, 'muted'));
+    return card;
+  }));
+  el('doctor-helpers').replaceChildren(...diagnosis.helpers.map(helper => {
+    const row = document.createElement('tr');
+    row.append(text('td', helper.name), text('td', helper.selected || 'Missing'), text('td', helper.alternatives.join('\n') || 'None found'));
+    return row;
+  }));
+  const usb = (diagnosis.usb_presence || []).filter(device => ['Android','iOS'].includes(device.platform));
+  el('doctor-usb').textContent = diagnosis.usb_presence_error ||
+    (usb.length ? usb.map(phone => `${phone.name} · ${phone.platform}`).join('\n') : 'No recognized mobile USB products reported by the operating system.');
+  el('doctor-version').textContent = `${diagnosis.adb_version || 'ADB version unavailable.'}\n\n${diagnosis.scope}`;
+  doctorReady = true;
+  el('doctor-results').hidden = false;
+  return 'Diagnostics complete.';
+}));
+el('save-doctor').addEventListener('click', () => run('Choose where to save the diagnostic report…', async () => {
+  const saved = await invoke('save_report', {kind:'device_doctor'});
+  return saved ? `Saved ${saved}.` : '';
 }));
 
 function renderCapture() {
@@ -1281,24 +1826,18 @@ function renderTransferChoices() {
     ? `${number.format(pickedTransferCount)} selected ${pickedTransferCount === 1 ? 'file' : 'files'}`
     : 'Choose the files you want to copy.';
   el('transfer-selection').hidden = !fromExport || cloneList === null;
-  source.closest('.transfer-device').classList.toggle('transfer-connected', Boolean(sourcePhone));
-  target.closest('.transfer-device').classList.toggle('transfer-connected', Boolean(targetPhone));
-  el('transfer-source-state').textContent = sourcePhone
-    ? 'USB debugging authorized.'
-    : fromFiles ? 'Selected files from this computer.'
-      : fromExport ? 'Use a saved phone export, capture data folder, or other local files.'
-      : 'Choose a connected Android phone or a local export folder.';
-  el('transfer-target-state').textContent = samePhone
-    ? 'Choose a different phone.'
-    : targetPhone ? 'The archive will appear in Downloads.'
-      : target.value === 'computer' ? 'Choose where to save the archive when you start.'
-        : 'Choose a different Android phone or save the archive for later.';
-  el('transfer-selection-note').textContent = sourcePhone
-    ? 'For messages, contacts, and chats, choose a local export containing those files.'
-    : fromFiles ? 'The archive includes the files you selected.'
-      : fromExport ? 'Review files to choose individual items. The default is all compatible files in the folder.'
-      : 'Choose a source to see its file options.';
-  el('start-transfer').textContent = target.value === 'computer' ? 'Save archive' : 'Start transfer';
+  el('transfer-source-art').replaceChildren(sourcePhone ? productArt(presentPhone({...sourcePhone, transport:'android'})) : menuIcon( fromExport ? 'files' : fromFiles ? 'computer' : 'select'));
+  el('transfer-target-art').replaceChildren(targetPhone ? productArt(presentPhone({...targetPhone, transport:'android'})) : menuIcon( target.value === 'computer' ? 'computer' : 'select'));
+  el('flip-transfer').hidden = !(sourcePhone && targetPhone && !samePhone);
+  el('transfer-source-state').textContent = sourcePhone ? 'Android phone · USB connected'
+    : fromFiles ? 'Files on this computer' : fromExport ? 'Saved export on this computer' : 'Select a phone, files, or a folder.';
+  el('transfer-target-state').textContent = samePhone ? 'Choose a different phone.'
+    : targetPhone ? 'The archive will appear in the phone’s Downloads.'
+    : target.value === 'computer' ? 'Choose a save location when you start.' : 'Select a receiving phone or this computer.';
+  el('transfer-selection-note').hidden = fromFiles;
+  el('transfer-selection-note').textContent = sourcePhone ? 'Select the shared folders to copy.'
+    : fromExport ? 'Use Review files to choose individual items from the folder.' : 'Choose a source above to select files.';
+  el('start-transfer').textContent = targetPhone ? 'Send archive to phone' : 'Save archive';
   controls();
 }
 
@@ -1318,7 +1857,7 @@ async function refreshClonePhones() {
   clonePhones = devices.filter(phone => phone.state === 'device');
   const add = (select, placeholder, ...alternates) => {
     select.replaceChildren(new Option(placeholder, ''), ...alternates, ...devices.map(phone => {
-      const name = phone.model?.replaceAll('_', ' ') || 'Android phone';
+      const name = modelIdentity(phone.model)?.label || phone.model?.replaceAll('_', ' ') || 'Android phone';
       const details = phone.state === 'device' ? phone.id : `${phone.id} · ${words(phone.state)}`;
       const option = new Option(`${name} · ${details}`, `phone:${phone.id}`);
       option.disabled = phone.state !== 'device';
@@ -1390,7 +1929,7 @@ if (dropEvents) {
   dropEvents.listen('tauri://drag-drop', ({payload}) => {
     const button = el('phone-drop-target');
     if (busy || el('my-devices').hidden || button.hidden || !payload?.paths?.length || !payload.position) return;
-    const bounds = button.closest('.phone-device-frame').getBoundingClientRect();
+    const bounds = button.closest('.phone-device-illustration').getBoundingClientRect();
     const x = payload.position.x / window.devicePixelRatio;
     const y = payload.position.y / window.devicePixelRatio;
     if (x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom) {
@@ -1399,6 +1938,16 @@ if (dropEvents) {
   }).then(() => { el('phone-drop-target').querySelector('small').hidden = false; }).catch(() => {});
 }
 
+el('encrypt-transfer').addEventListener('change', () => {
+  const enabled = el('encrypt-transfer').checked;
+  el('transfer-password-fields').hidden = !enabled;
+  if (enabled) el('password').focus();
+  else {
+    el('password').value = '';
+    el('confirm-password').value = '';
+  }
+});
+
 el('start-transfer').addEventListener('click', () => {
   const target = clonePhone('transfer-target');
   const phone = clonePhone('transfer-source');
@@ -1406,9 +1955,10 @@ el('start-transfer').addEventListener('click', () => {
     ? {kind:'android', id:phone.id, folders:chosenCloneFolders()}
     : el('transfer-source').value === 'files' ? {kind:'files'} : {kind:'export', selection:cloneList === null ? null : [...cloneSelection]};
   run(target ? 'Creating and transferring the archive…' : 'Preparing the archive…', async () => {
-    const password = el('password').value;
+    const encrypt = el('encrypt-transfer').checked;
+    const password = encrypt ? el('password').value : '';
     if (password !== el('confirm-password').value) throw Error('The passphrases do not match.');
-    if (password && !/^[ -~]{12,128}$/.test(password)) throw Error('Enter a passphrase of 12–128 printable ASCII characters.');
+    if (encrypt && !/^[ -~]{12,128}$/.test(password)) throw Error('Enter a passphrase of 12–128 printable ASCII characters.');
     const protection = password ? 'an encrypted' : 'an unencrypted';
     if (target && !window.confirm(`Send ${protection} archive to ${target.model?.replaceAll('_', ' ') || 'Android phone'} (${target.id})?`)) return;
     if (!target && !password && !window.confirm('Save an unencrypted archive? Anyone with access to the archive can read its files.')) return;
@@ -1478,6 +2028,10 @@ function showEvidenceReport(kind, title, fields) {
 
 const caseReference = () => el('case-reference').value.trim();
 pick('pick-evidence', 'evidence', 'evidence-name', () => {
+  el('fat-results').hidden = true;
+  el('fat-entry').replaceChildren();
+  el('tsk-recovery-entry').replaceChildren();
+  tskListing = null;
   el('evidence-output').hidden = true;
   el('external-forensic-result').hidden = true;
   el('tsk-recovery').hidden = true;
@@ -1575,7 +2129,9 @@ el('export-log').addEventListener('click', () => run('Choose where to export the
   return name ? `Exported ${name}.` : '';
 }));
 
-el('sanitize-disk').addEventListener('change', () => { el('sanitize-output').hidden = true; controls(); });
+for (const id of ['sanitize-disk', 'sanitize-goal']) {
+  el(id).addEventListener('change', () => { el('sanitize-output').hidden = true; controls(); });
+}
 el('sanitize-phone').addEventListener('change', controls);
 el('save-phone-wipe-plan').addEventListener('click', () => run('Preparing a phone wipe plan…', async () => {
   const caseName = el('sanitize-phone-case').value.trim();
@@ -1615,6 +2171,26 @@ function showExternalReport(result, title) {
   return 'Report saved.';
 }
 
+el('fat-offset').addEventListener('input', () => {
+  el('fat-results').hidden = true;
+  el('fat-entry').replaceChildren();
+});
+el('list-fat').addEventListener('click', () => run('Examining FAT32 directory entries…', async () => {
+  el('fat-results').hidden = true;
+  const result = await invoke('list_fat_candidates',{offset:readBound('fat-offset',0)});
+  el('fat-count').textContent = number.format(result.candidates.length) + ' eligible entries';
+  el('fat-entry').replaceChildren(...result.candidates.map(item => new Option(item.observed_short_name + ' · ' + size(item.length), item.directory_entry_offset)));
+  el('fat-results').hidden = false;
+  showEvidenceReport('fat_listing','FAT32 candidate report',[['Source SHA-256',result.source_sha256,true],['Interpretation',result.interpretation,true],['Eligible entries',number.format(result.candidates.length)]]);
+  return result.logging_warning || '';
+}));
+el('save-fat').addEventListener('click', () => run('Saving FAT32 candidate…', async () => {
+  const result = await invoke('recover_fat_candidate',{entry:Number(el('fat-entry').value)});
+  return result ? 'Saved ' + result.output + ' · SHA-256 ' + result.sha256 : '';
+}));
+el('run-timeline').addEventListener('click', () => run('Reading filesystem metadata timestamps…', async () =>
+  showExternalReport(await invoke('filesystem_timeline',{offset:readBound('tsk-offset',0), sectorSize:Number(el('tsk-sector').value)}),'Filesystem timeline · bodyfile')
+));
 let tskListing = null;
 el('run-tsk').addEventListener('click', () => run('Scanning the selected image for deleted entries…', async () => {
   const offset = el('tsk-offset').value.trim();
@@ -1642,12 +2218,108 @@ el('recover-tsk').addEventListener('click', () => run('Recovering the selected d
   return 'Recovered candidate saved.';
 }));
 
-for (const [tool, title] of [['testdisk', 'TestDisk partition report'], ['photorec', 'PhotoRec carved files']]) {
-  el(`run-${tool}`).addEventListener('click', () => run(`Running ${title}…`, async () => {
-    el('external-forensic-result').hidden = true;
-    return showExternalReport(await invoke('analyze_image', {tool}), title);
-  }));
+function syncImageEngine() {
+  const tool = el('image-engine').value;
+  const details = imageEngineDetails[tool];
+  const available = forensicHelpers.get(tool) ?? forensicHelpers.get(tool + '_win');
+  const supportsRules = tool === 'foremost' || tool === 'scalpel';
+  const custom = supportsRules && el('image-rule-mode').value === 'custom';
+  const config = selections.get(tool + '_config');
+  el('image-engine').disabled = busy;
+  el('image-rule-mode').disabled = busy;
+  el('image-engine-purpose').textContent = details[1];
+  el('image-rules').hidden = !supportsRules;
+  el('image-rule-picker').hidden = !custom;
+  el('carver-config-name').textContent = config?.name || 'Choose a trusted rules file.';
+  el('image-engine-status').textContent = available === false
+    ? 'Install ' + tool + ' on this computer, then check installation again.'
+    : !selections.has('evidence') ? 'Choose a raw image under Evidence source.' : '';
+  el('run-image-engine').textContent = details[0];
+  el('run-image-engine').disabled = busy || available === false || !selections.has('evidence') || (custom && !config);
 }
+el('image-engine').addEventListener('change', () => {
+  el('external-forensic-result').hidden = true;
+  el('image-rule-mode').value = 'default';
+  controls();
+});
+el('image-rule-mode').addEventListener('change', controls);
+pick('pick-carver-config', () => el('image-engine').value + '_config', 'carver-config-name', controls);
+el('run-image-engine').addEventListener('click', () => {
+  const tool = el('image-engine').value;
+  const customRules = !el('image-rule-picker').hidden;
+  run('Running ' + tool + '…', async () => {
+    el('external-forensic-result').hidden = true;
+    return showExternalReport(await invoke('analyze_image', {tool, customRules}), el('image-engine').selectedOptions[0].textContent);
+  });
+});
+el('autopsy-copy').addEventListener('click', () => run('Preparing the verified image for Autopsy…', async () => {
+  el('external-forensic-result').hidden = true;
+  return showExternalReport(await invoke('analyze_image', {tool:'autopsy_copy'}), 'Autopsy working copy');
+}));
+
+function selectedPortableParser() {
+  return el('leapp-mode').value === 'android' ? 'aleapp' : 'ileapp';
+}
+function syncPortablePack() {
+  const panel = el('portable-parser-panel');
+  panel.hidden = !portablePack?.supported;
+  if (panel.hidden) return;
+  const engine = selectedPortableParser();
+  const installed = portablePack[engine];
+  const name = engine === 'aleapp' ? 'ALEAPP' : 'iLEAPP';
+  el('open-portable-parser').disabled = busy || !installed;
+  el('open-portable-parser').textContent = 'Open ' + name;
+  el('portable-parser-status').textContent = installed
+    ? 'Choose an export and report destination in the ' + name + ' window.'
+    : 'Extract the OmniRecovery Windows mobile parser pack beside OmniRecovery.exe, then check again.';
+}
+async function refreshPortablePack() {
+  try { portablePack = await invoke('portable_parser_status'); } catch { portablePack = null; }
+  syncPortablePack();
+}
+el('leapp-mode').addEventListener('change', syncPortablePack);
+el('check-portable-pack').addEventListener('click', refreshPortablePack);
+el('open-portable-parser').addEventListener('click', () => run('Checking the parser and opening its window…', async () => {
+  const opened = await invoke('launch_portable_parser', {parser:selectedPortableParser()});
+  return opened.logging_warning || 'Parser launched.';
+}));
+async function refreshHelpers() {
+  try {
+    const helpers = await invoke('forensic_tool_status');
+    forensicHelpers = new Map(helpers);
+    el('helper-list').textContent = helpers.map(([name, found]) => name + (found ? ' · found' : ' · missing')).join('  /  ');
+  } catch {
+    forensicHelpers.clear();
+    el('helper-list').textContent = 'Helper availability could not be checked.';
+  }
+  syncImageEngine();
+}
+el('refresh-helper-list').addEventListener('click',refreshHelpers);
+el('check-image-helpers').addEventListener('click',refreshHelpers);
+for (const button of document.querySelectorAll('[data-record-route]')) {
+  button.addEventListener('click', () => {
+    el('record-kind').value = button.dataset.recordRoute;
+    clearChatRecords();
+    showView('records-review');
+    el('record-kind').focus();
+    controls();
+  });
+}
+el('keyword-text').addEventListener('input',controls);
+el('run-keyword').addEventListener('click', () => run('Searching evidence…', async () => {
+  el('evidence-output').hidden = true;
+  const result = await invoke('search_evidence',{query:el('keyword-text').value,utf16:el('keyword-encoding').value === 'UTF-16LE',caseReference:caseReference()});
+  showEvidenceReport('keyword_search','Keyword search report',[
+    ['Source',result.source,true],['Search text',result.query],['Encoding',result.encoding],['Bytes examined',number.format(result.bytes_examined)],
+    ['Matches',number.format(result.matches)],['Byte offsets (first 1,000)',result.offsets.join(', ') || 'None',true],['Source SHA-256',result.source_sha256,true]
+  ]);
+  el('evidence-output').scrollIntoView({block:'nearest'});
+  return result.logging_warning || 'Keyword search finished.';
+}));
+el('run-memory').addEventListener('click', () => run('Examining the memory image…', async () => {
+  el('external-forensic-result').hidden = true;
+  return showExternalReport(await invoke('examine_memory',{platform:el('memory-os').value}),'Volatility process report');
+}));
 
 el('run-leapp').addEventListener('click', () => run('Analyzing the selected phone export…', async () => {
   el('external-forensic-result').hidden = true;
@@ -1663,7 +2335,11 @@ el('run-fqlite').addEventListener('click', () => run('Importing the selected FQL
 }));
 
 document.addEventListener('view-changed', ({detail}) => {
+  if (detail !== 'my-devices' && liveSession) stopPhoneScreen();
+  if (detail === 'capture') syncAcquisitionSource();
+  if (detail === 'forensics') { showAnalysisPanel(activeAnalysis); refreshHelpers(); refreshPortablePack(); }
   if (busy) return;
+  if (detail === 'toolbox' && !phonesLoaded) run('Checking connected phones…', loadPhones);
   if (detail === 'my-devices') {
     renderPhones();
     if (phoneBinding ? !boundInventoryLoaded : !phonesLoaded && phoneMode === 'usb') {
@@ -1675,13 +2351,14 @@ document.addEventListener('view-changed', ({detail}) => {
     el('wifi-pair-code').value = '';
   }
   if (detail === 'transfer' && (!clonePhonesLoaded || pendingCloneSource)) run('Detecting Android USB phones…', refreshClonePhones);
+  if (detail === 'device-doctor') run('Detecting Android phones…', refreshDoctorPhones);
   if (detail === 'service-android') run('Checking Android connections…', refreshAndroidService);
   if (detail === 'mirror' && !el('mirror-device').value) run('Checking Android authorization…', loadMirrorDevices);
   if ((detail === 'devices' || detail === 'sanitize') && !deviceList) run('Reading connected devices…', updateDevices);
   if (detail === 'capture') run('Loading capture workspace…', async () => {
     await refreshCaptures();
     if (!el('capture-panel-device').hidden && !el('acquisition-device').value &&
-        (phoneBinding || el('acquisition-transport').value === 'android')) {
+        el('acquisition-transport').value) {
       await detectAcquisitionDevices();
     }
   });
@@ -1696,9 +2373,13 @@ invoke('media_saving_available').then(available => {
 controls();
 
 invoke('tool_startup').then(tool => {
-  if (!tool) return;
+  if (!tool) { showView('toolbox'); return; }
   if (tool.phone) {
     phoneBinding = tool.phone;
+    if (tool.view === 'mirror') {
+      el('mirror-transport').value = phoneBinding.transport;
+      el('mirror-profile').value = phoneBinding.transport === 'android_wireless' ? preferences.wifiQuality : preferences.usbQuality;
+    }
     phoneMode = phoneBinding.transport === 'android_wireless' ? 'wireless' : 'usb';
     el('acquisition-transport').value = phoneBinding.transport;
     el('acquisition-scope-label').hidden = phoneBinding.transport === 'ios';
@@ -1710,5 +2391,97 @@ invoke('tool_startup').then(tool => {
     scanSourceChanged();
   }
   showView(tool.view);
-  if (tool.phone_category) loadPhoneFiles(tool.phone_category);
+  if(tool.view==='live-screen' && phoneBinding){
+    document.body.classList.add('enlarged-view');
+    el('live-window-device').textContent=words(phoneBinding.transport)+' · ID ending '+phoneBinding.id.slice(-6);
+    startEnlarged();
+  }
+  if (tool.view === 'phone-files' && tool.phone_category) loadPhoneFiles(tool.phone_category);
 }).catch(error => status(typeof error === 'string' ? error : error.message, 'error'));
+
+const terminalHistory = new Map();
+let terminalTarget = null;
+async function openTerminal(phone) {
+  terminalTarget = phone;
+  const dialog = el('terminal-dialog');
+  el('terminal-device').textContent = phone.name + ' · ' + phone.target;
+  el('terminal-transcript').textContent = terminalHistory.get(phoneKey(phone)) || '';
+  el('terminal-input').value = '';
+  el('terminal-commands').replaceChildren();
+  el('terminal-presets').replaceChildren();
+  dialog.showModal();
+  try {
+    const commands = await invoke('terminal_menu', {transport:phone.transport});
+    if (terminalTarget !== phone || !dialog.open) return;
+    el('terminal-commands').replaceChildren(...commands.map(command => new Option(command)));
+    for (const command of commands.slice(0,5)) {
+      const button = text('button',command);
+      button.type = 'button';
+      button.onclick = () => { el('terminal-input').value=command; el('terminal-input').focus(); };
+      el('terminal-presets').append(button);
+    }
+  } catch (error) { el('terminal-transcript').textContent = String(error); }
+}
+el('terminal-close').onclick = () => el('terminal-dialog').close();
+el('terminal-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const phone=terminalTarget, command=el('terminal-input').value.trim();
+  if (!phone || !command || el('terminal-run').disabled) return;
+  el('terminal-run').disabled=true;
+  const key=phoneKey(phone), stamp=new Date().toISOString();
+  let output;
+  try {
+    const report=await invoke('device_terminal',{transport:phone.transport,id:phone.target,command});
+    output=report.output+(report.logging_warning?'\n'+report.logging_warning:'');
+  } catch(error) { output=String(error); }
+  const history=((terminalHistory.get(key)||'')+'\n'+stamp+'  $ '+command+'\n'+output+'\n').slice(-64000);
+  terminalHistory.set(key,history);
+  if(terminalTarget===phone){
+    el('terminal-transcript').textContent=history;
+    el('terminal-transcript').scrollTop=el('terminal-transcript').scrollHeight;
+  }
+  el('terminal-run').disabled=false;
+});
+
+let batchCandidates = null;
+function renderBatchPhones() {
+  const box=el('batch-phones');
+  const checked=new Set(Array.from(box.querySelectorAll(':checked'), input=>input.value));
+  const backup=el('batch-operation').value==='backup';
+  const phones=(batchCandidates || [...usbPhones,...wirelessPhones]).filter(phone=>matchesPhoneBinding(phone) && readyPhone(phone) && (phone.transport.startsWith('android') || (backup && phone.transport==='ios')));
+  box.replaceChildren();
+  for(const phone of phones){
+    const label=document.createElement('label'), input=document.createElement('input');
+    input.type='checkbox'; input.value=phoneKey(phone); input.checked=checked.has(input.value);
+    label.append(input,document.createTextNode(phone.name+' · '+phone.transport+' · '+phone.target));
+    box.append(label);
+  }
+  if(!phones.length) box.textContent='No authorized devices available for this operation.';
+}
+function openBatch(phones = null, operation = null) {
+  batchCandidates = phones;
+  if (operation) el('batch-operation').value = operation;
+  el('batch-phones').replaceChildren();
+  renderBatchPhones();
+  el('batch-dialog').showModal();
+}
+el('batch-open').onclick=()=>openBatch();
+el('batch-operation').onchange=renderBatchPhones;
+el('batch-close').onclick=()=>el('batch-dialog').close();
+el('batch-run').onclick=async()=>{
+  const phones=Array.from(el('batch-phones').querySelectorAll(':checked'),input=>{
+    const [transport,id,model]=JSON.parse(input.value);return {transport,id,model};
+  });
+  const result=el('batch-result');
+  if(!phones.length){result.textContent='Select at least one device.';return;}
+  for(const id of ['batch-run','batch-operation','batch-selection'])el(id).disabled=true;
+  result.textContent='Choose a destination. Up to two devices run at once.';
+  try{
+    const group=await invoke('batch_devices',{phones,operation:el('batch-operation').value});
+    result.replaceChildren();
+    if(!group){result.textContent='Destination selection cancelled.';return;}
+    result.append(text('p',group.output));
+    for(const p of group.devices)result.append(text('p',(p.model||p.id)+' · '+p.id+' · '+p.status+' · '+(p.error||p.folder)));
+  }catch(error){result.textContent=String(error);}
+  finally{for(const id of ['batch-run','batch-operation','batch-selection'])el(id).disabled=false;}
+};

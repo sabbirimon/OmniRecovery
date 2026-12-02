@@ -1,0 +1,73 @@
+/* Shared desktop shell and mobile toolbox. */
+:root {
+  --ink: #182744;
+  --muted: #51647d;
+  --border: #dce4ef;
+  --blue: #265cdb;
+}
+main { background: #f9faff; }
+.sidebar {
+  position: sticky;
+  background: #f2f5fb;
+  border-right: 1px solid #dbe3ef;
+  padding-top: 21px;
+}
+.sidebar .brand, .sidebar .phone-sidebar-device { color: var(--ink); }
+.sidebar .brand { margin-bottom: 10px; gap: 9px; }
+.sidebar .nav-button,.sidebar .phone-sidebar-category { color: #41536d; }
+.sidebar .nav-section-label, .sidebar-footer { color: #62718b; }
+.sidebar .nav-button:hover, .sidebar .phone-sidebar-device:hover, .sidebar .phone-sidebar-category:hover {
+  background: #e5ecf8; color: #143f82;
+}
+.sidebar .nav-button.active, .sidebar .phone-sidebar-device[aria-current], .sidebar .phone-sidebar-category[aria-current] {
+  background: #dae8ff; color: #154889; box-shadow: inset 3px 0 #286be5;
+}
+.sidebar .sidebar-toggle { background: white; color: #405675; border-color: #d7e0ed; }
+.sidebar nav { gap: 3px; }
+.nav-button { padding-block: 8px; }
+.workspace-context { max-width: 1180px; margin-inline: auto; }
+.workspace-context button { color: #355493; }
+.toolbox-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.toolbox-heading h1 { font-size: clamp(1.85rem,3vw,2.6rem); color: #172740; }
+.tool-search { display: flex; gap: .45rem; align-items: center; border: 1px solid var(--border); background: white; border-radius: 2rem; padding: .4rem .85rem; color: #63738a; }
+.tool-search input { width: clamp(6rem,14vw,12rem); padding: 0; border: 0; background: transparent; font-size: .84rem; min-height: 1.5rem; margin: 0; }
+.tool-search:focus-within { outline: 2px solid var(--blue); }
+.tool-search input:focus-visible { outline: none; }
+#toolbox .primary-workflows { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+#toolbox .primary-workflow {
+  position: relative; overflow: hidden; display: grid; align-content: space-between; min-height: 155px; gap: .8rem;
+  color: #fff; padding: 1.05rem 1.2rem; border: 0; border-radius: 16px; background: linear-gradient(120deg,#2055b1,#316ad7);
+}
+#toolbox .primary-workflow:nth-child(2) { background: linear-gradient(120deg,#00695d,#008574); }
+#toolbox .primary-workflow:nth-child(3) { background: linear-gradient(120deg,#5e479f,#795bc2); }
+#toolbox .primary-workflow::after { content: ''; position: absolute; right: -24px; top: -54px; width: 120px; height: 120px; border: 16px solid #ffffff12; border-radius: 50%; pointer-events: none; }
+#toolbox .primary-workflow .workflow-icon { width: 38px; height: 38px; border-radius: 12px; color: #fff; background: #ffffff27; }
+#toolbox .primary-workflow strong { font-size: 1.12rem; }
+#toolbox .primary-workflow small { color: white; font-size: .82rem; font-weight: 450; }
+#toolbox .primary-workflow:hover { box-shadow: 0 5px 17px #27385a30; }
+#toolbox .workbench-panel { border-color: var(--border); border-radius: 15px; padding: 1rem 1.15rem; }
+#toolbox .operation-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),1fr)); }
+#toolbox .quick-tool-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,145px),1fr)); }
+#toolbox .workflow-link { border: 1px solid #e1e6ee; border-radius: 10px; color: #1a3650; }
+#toolbox .workflow-link:hover { background: #f5f8ff; border-color: #9abaeb; }
+#toolbox .workflow-icon { flex: none; border-radius: 9px; }
+#toolbox .home-device-panel .inventory-strip { margin-bottom: 0; }
+#toolbox .inventory-device { padding: .55rem .9rem; background: #f8faff; }
+#toolbox .inventory-device[aria-pressed=true] { border-color: #75a1db; }
+#tool-search-empty { margin: 1rem 0; }
+@media (max-width: 880px) {
+  #toolbox .primary-workflow { padding: .85rem; }
+}
+@media (max-width: 600px) {
+  .toolbox-heading { flex-wrap: wrap; }
+  #toolbox .primary-workflows { grid-template-columns: 1fr; }
+  #toolbox .primary-workflow { min-height: auto; grid-template-columns: auto 1fr; }
+}
+@media (max-width: 880px) {
+  .sidebar .brand { font-size: .94rem; gap: 6px; padding-inline: 3px; }
+  .sidebar .brand img { width: 31px; height: 31px; }
+}
+.suite-checks { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .9rem 0; }
+.suite-checks label { display: flex; align-items: center; gap: .4rem; }
+.suite-checks input { width: auto; margin: 0; }
+.suite-result { white-space: pre-line; overflow-wrap: anywhere; }

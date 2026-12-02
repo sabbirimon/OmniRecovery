@@ -1,7 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod analysis_suite;
 mod destination;
 mod devices;
+mod investigation;
+mod portable_parser;
+mod portable_files;
 mod records;
 mod security;
 mod tool_window;
@@ -44,7 +48,11 @@ enum Source {
     LeappCheckout,
     LeappPython,
     FqliteReport,
+    ForemostConfig,
+    ScalpelConfig,
     Artifact,
+    ChatBackup,
+    ChatKey,
     Firmware,
     Security,
 }
@@ -77,9 +85,13 @@ enum ReportKind {
     Catalogue,
     Evidence,
     ForensicScan,
+    KeywordSearch,
+    FatListing,
     EvidenceClone,
     Security,
     Sanitize,
+    Artifact,
+    DeviceDoctor,
 }
 
 #[derive(Serialize)]
@@ -118,6 +130,7 @@ struct Workspace {
     disks: Vec<devices::Disk>,
     active_volume: Option<devices::Volume>,
     phone_browse: Option<PhoneBrowse>,
+    recent_capture: Option<(Source, PathBuf)>,
     transfer_files: Vec<PathBuf>,
     demo: tempfile::TempDir,
 }
@@ -162,6 +175,9 @@ fn set_source(state: &Shared, slot: Source, path: PathBuf) -> Result<Selection, 
             workspace.repair = None;
             workspace.reports.remove(&ReportKind::Repair);
         }
+        Source::Artifact => {
+            workspace.reports.remove(&ReportKind::Artifact);
+        }
         Source::BeforeImage | Source::AfterImage | Source::BeforeFolder | Source::AfterFolder => {
             workspace.reports.remove(&ReportKind::Compare);
         }
@@ -169,6 +185,8 @@ fn set_source(state: &Shared, slot: Source, path: PathBuf) -> Result<Selection, 
             for kind in [
                 ReportKind::Evidence,
                 ReportKind::ForensicScan,
+                ReportKind::KeywordSearch,
+                ReportKind::FatListing,
                 ReportKind::EvidenceClone,
             ] {
                 workspace.reports.remove(&kind);
@@ -333,19 +351,46 @@ async fn compare_sources(state: State<'_, Shared>, folders: bool) -> Result<Valu
 }
 
 #[tauri::command]
+async fn phone_volumes(
+    startup: State<'_, tool_window::Startup>,
+    transport: omnirecovery::Transport,
+    id: String,
+) -> Result<Vec<String>, String> {
+    startup.check_phone(transport, &id)?;
+    work(move || omnirecovery::android_shared_volumes(transport, &id).map_err(error)).await
+}
+
+#[tauri::command]
 async fn browse_phone(
     state: State<'_, Shared>,
     startup: State<'_, tool_window::Startup>,
     transport: omnirecovery::Transport,
     id: String,
     category: omnirecovery::PhoneCategory,
+    folder: Option<String>,
+    volume: Option<String>,
+    quick: Option<bool>,
 ) -> Result<Value, String> {
     startup.check_phone(transport, &id)?;
     lock(&state)?.phone_browse = None;
     let state = state.inner().clone();
     work(move || {
-        let report =
-            Arc::new(omnirecovery::browse_android_files(transport, &id, category).map_err(error)?);
+        let dir = if matches!(category, omnirecovery::PhoneCategory::Files) {
+            folder.as_deref()
+        } else {
+            None
+        };
+        let report = Arc::new(
+            omnirecovery::scan_android_volume(
+                transport,
+                &id,
+                category,
+                volume.as_deref().unwrap_or("internal"),
+                dir,
+                quick.unwrap_or(false),
+            )
+            .map_err(error)?,
+        );
         lock(&state)?.phone_browse = Some(PhoneBrowse {
             transport,
             id,
@@ -356,25 +401,62 @@ async fn browse_phone(
     .await
 }
 
+fn selected_phone_file(
+    state: &Shared,
+    index: usize,
+) -> Result<(omnirecovery::Transport, String, String, String), String> {
+    let workspace = lock(state)?;
+    let browse = workspace
+        .phone_browse
+        .as_ref()
+        .ok_or("Browse the phone first.")?;
+    let entry = browse
+        .report
+        .entries
+        .get(index)
+        .ok_or("Select a file from the current results.")?;
+    Ok((
+        browse.transport,
+        browse.id.clone(),
+        browse.report.volume.clone(),
+        entry.path.clone(),
+    ))
+}
+
+#[tauri::command]
+async fn read_screen_frame(
+    startup: State<'_, tool_window::Startup>,
+    transport: omnirecovery::Transport,
+    id: String,
+    edge: Option<u32>,
+) -> Result<String, String> {
+    startup.check_phone(transport, &id)?;
+    work(move || {
+        let bytes = omnirecovery::device_screen_frame_sized(transport, &id, edge.unwrap_or(720))
+            .map_err(error)?;
+        Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn preview_phone_photo(state: State<'_, Shared>, index: usize) -> Result<String, String> {
+    let (transport, id, volume, path) = selected_phone_file(&state, index)?;
+    work(move || {
+        let bytes =
+            omnirecovery::preview_volume_photo(transport, &id, &volume, &path).map_err(error)?;
+        Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn save_phone_file(
     app: AppHandle,
     state: State<'_, Shared>,
     index: usize,
 ) -> Result<Option<omnirecovery::ExportFile>, String> {
-    let (transport, id, path) = {
-        let workspace = lock(&state)?;
-        let browse = workspace
-            .phone_browse
-            .as_ref()
-            .ok_or("Browse the phone first.")?;
-        let entry = browse
-            .report
-            .entries
-            .get(index)
-            .ok_or("Select a file from the current results.")?;
-        (browse.transport, browse.id.clone(), entry.path.clone())
-    };
+    let (transport, id, volume, path) = selected_phone_file(&state, index)?;
     work(move || {
         let name = path.rsplit('/').next().ok_or("Missing file name.")?;
         let selected = app
@@ -386,7 +468,7 @@ async fn save_phone_file(
         let Some(destination) = picked(selected)? else {
             return Ok(None);
         };
-        omnirecovery::export_android_file(transport, &id, &path, &destination)
+        omnirecovery::export_volume_file(transport, &id, &volume, &path, &destination)
             .map(Some)
             .map_err(error)
     })
@@ -716,7 +798,11 @@ async fn save_media(
         let path = app
             .dialog()
             .file()
-            .set_title("Save to a different physical drive")
+            .set_title(if repair {
+                "Save a repaired copy"
+            } else {
+                "Save to a different physical drive"
+            })
             .set_file_name(format!(
                 "omnirecovery-{}-{index}.{extension}",
                 if repair { "repair" } else { "recovered" }
@@ -726,7 +812,18 @@ async fn save_media(
         let Some(path) = picked(path)? else {
             return Ok(None);
         };
-        destination::save_media(media.source(), &path, || media.read())?;
+        match &media {
+            Media::Repair(job) => {
+                let digest = &job
+                    .report
+                    .result
+                    .as_ref()
+                    .ok_or("Repair digest unavailable.")?
+                    .sha256;
+                omnirecovery::write_verified_new(&path, &media.read()?, digest).map_err(error)?;
+            }
+            Media::Scan(_, _) => destination::save_media(media.source(), &path, || media.read())?,
+        }
         Ok(Some(label(&path)))
     })
     .await
@@ -775,6 +872,7 @@ fn main() {
         disks: Vec::new(),
         active_volume: None,
         phone_browse: None,
+        recent_capture: None,
         transfer_files: Vec::new(),
         demo: tempfile::tempdir().expect("temporary directory unavailable"),
     };
@@ -798,8 +896,11 @@ fn main() {
             compare_sources,
             create_transfer,
             pick_transfer_files,
+            phone_volumes,
             browse_phone,
             save_phone_file,
+            preview_phone_photo,
+            read_screen_frame,
             preview_media,
             inspect_bytes,
             media_saving_available,
@@ -811,6 +912,9 @@ fn main() {
             workflows::ios_recovery_device,
             workflows::change_ios_recovery,
             workflows::android_details,
+            workflows::terminal_menu,
+            workflows::device_terminal,
+            investigation::batch_devices,
             workflows::firmware_preflight,
             workflows::phone_wipe_plan,
             workflows::mirror_android,
@@ -829,12 +933,32 @@ fn main() {
             workflows::compare_saved,
             workflows::clone_image,
             workflows::inspect_export_records,
+            workflows::device_doctor,
+            workflows::local_ai_advice,
+            investigation::run_investigation,
+            workflows::decrypt_whatsapp,
             workflows::verify_evidence,
             workflows::analyze_phone_artifacts,
+            portable_parser::portable_parser_status,
+            portable_parser::launch_portable_parser,
             workflows::list_deleted_evidence,
             workflows::recover_deleted_evidence,
+            analysis_suite::run_analysis_suite,
+            portable_files::portable_devices,
+            portable_files::portable_list,
+            portable_files::portable_save,
+            portable_files::ios_create_folder,
+            portable_files::ios_import_file,
             workflows::analyze_image,
+            workflows::carve_scan_image,
             workflows::import_fqlite,
+            workflows::forensic_tool_status,
+            workflows::list_fat_candidates,
+            workflows::recover_fat_candidate,
+            workflows::filesystem_timeline,
+            workflows::search_evidence,
+            workflows::examine_memory,
+            workflows::select_recent_capture,
             workflows::scan_evidence,
             workflows::clone_evidence,
             workflows::security_scan,

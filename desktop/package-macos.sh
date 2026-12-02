@@ -12,6 +12,9 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 "$cargo_bin" build --manifest-path "$project/Cargo.toml" --locked --release \
   --target x86_64-apple-darwin --target aarch64-apple-darwin
 
+node "$desktop/tests/verify-embedded-ui.cjs" \
+  "$desktop/target/x86_64-apple-darwin/release" "$desktop/target/aarch64-apple-darwin/release"
+
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/omnirecovery-desktop.XXXXXX")
 app="$scratch/OmniRecovery.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -26,6 +29,8 @@ lipo -create \
   -output "$app/Contents/MacOS/omnirecovery-cli"
 lipo "$app/Contents/MacOS/omnirecovery-cli" -verify_arch x86_64 arm64
 cp "$desktop/icons/icon.icns" "$app/Contents/Resources/OmniRecovery.icns"
+"$desktop/scripts/stage-macos-helpers.sh" "$app/Contents/Resources"
+"$desktop/scripts/stage-macos-mtp.sh" "$app/Contents/Resources"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -51,6 +56,17 @@ codesign --verify --strict --all-architectures "$app"
 volume="$scratch/volume"
 mkdir "$volume"
 ditto "$app" "$volume/OmniRecovery.app"
+mkdir -p "$volume/Guide/images"
+cp "$project/docs/forensic-workspace.md" "$project/docs/forensic-integrations.md" "$project/docs/encrypted-mobile-recovery.md" "$project/docs/pirogue-tools.md" "$volume/Guide/"
+cp "$project/docs/images/evidence-workspace.png" "$project/docs/images/keyword-examination.png" "$volume/Guide/images/"
+cp "$project/THIRD_PARTY_NOTICES.md" "$volume/"
+guide="$project/output/pdf/OmniRecovery-$version-forensic-workspace.pdf"
+if [ -f "$guide" ]; then cp "$guide" "$volume/Guide/"; fi
+apk="$project/android/app/build/outputs/apk/debug/app-debug.apk"
+if [ -f "$apk" ]; then
+  mkdir -p "$volume/Android companion"
+  cp "$apk" "$volume/Android companion/OmniRecovery-android-debug.apk"
+fi
 ln -s /Applications "$volume/Applications"
 dmg="OmniRecovery-$version-macos-universal.dmg"
 hdiutil create -volname "OmniRecovery $version" -fs HFS+ -format UDZO -srcfolder "$volume" "$scratch/$dmg"

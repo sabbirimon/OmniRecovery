@@ -1,14 +1,18 @@
 # OmniRecovery
 
+[Computer and phone forensic workspace guide](docs/forensic-workspace.md) · [0.3.17 platform and hardware tests](docs/workflow-verification-0.3.17.md)
+
 ![OmniRecovery mark](desktop/frontend/icon.png)
 
-OmniRecovery is an offline-first media recovery and forensic inspection toolkit with a Tauri desktop app, a Rust CLI, and an Android transfer companion. It scans images and readable file exports, captures before/after states, verifies source hashes, and packages selected files for transfer.
+OmniRecovery is an offline-first media recovery and forensic inspection toolkit with a Tauri desktop app, a Rust CLI, and an Android recovery companion. It scans images and readable file exports, captures before/after states, verifies source hashes, and packages selected files for transfer.
 
-[Visual guide](docs/visual-guide.md) · [User manual](docs/user-manual.md) · [Capability matrix](docs/capabilities.md) · [MIT license](LICENSE)
+[Development status](DEVELOPMENT_STATUS.md) · [Project audit](docs/PROJECT_AUDIT.md) · [Mobile build plan](docs/mobile-build-plan.md) · [Visual guide](docs/visual-guide.md) · [User manual](docs/user-manual.md) · [Capability matrix](docs/capabilities.md) · [MIT license](LICENSE)
 
 [Device acquisition and recovery](docs/acquisition-and-recovery.md) · [Requests and progress](docs/feature-status.md) · [Dr.Fone inventory](docs/drfone-feature-inventory.md) · [3uTools inventory](docs/3utools-feature-inventory.md) · [Open-source integrations](docs/forensic-integrations.md)
 
 **Project status.** Development release. The desktop app and CLI acquire authorized Android shared files, iOS logical backups, and PTP camera files through host transport helpers. Physical device and enterprise assurance qualification are ongoing.
+
+Version 0.3.17 adds direct Android File transfer (MTP) and a shared-media browser for trusted iPhones and iPads. Device Doctor, owner-key WhatsApp backup decryption, WhatsApp SQLite and Telegram JSON import, and local-model guidance are also available. See [Mobile workflows](docs/mobile-workflows.md) for setup, supported inputs and limits.
 
 ## Open the desktop app
 
@@ -18,7 +22,7 @@ Open **Toolbox → Scan media → Try demo** to scan a synthetic image and revie
 
 ## Try the development CLI
 
-The macOS app includes `/Applications/OmniRecovery.app/Contents/MacOS/omnirecovery-cli`. The Windows CLI executable runs from PowerShell. Android detection and mirroring use separately installed helpers that can sit beside the desktop executable. [Windows setup guide](docs/windows-setup.md) The standalone CLI remains usable without the desktop app.
+The macOS app includes `/Applications/OmniRecovery.app/Contents/MacOS/omnirecovery-cli`. The Windows CLI executable runs from PowerShell. For normal Android file transfer, open **My devices → USB file browser**. The Windows edition includes ADB and scrcpy for authorized device operations and mirroring. You can also use the standalone CLI. [Windows setup guide](docs/windows-setup.md)
 
 From source, with Rustup available, build using `cargo build --release --locked`. The CLI accepts readable images and exports and can collect through a selected local USB helper. Use synthetic fixtures during development.
 

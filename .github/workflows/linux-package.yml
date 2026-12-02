@@ -9,6 +9,7 @@ on:
       - 'Cargo.*'
       - 'src/**'
       - 'desktop/**'
+      - 'mobile/afc/**'
       - 'rust-toolchain.toml'
 
 permissions:
@@ -25,6 +26,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth xdotool sleuthkit dosfstools mtools testdisk
+      - name: Exercise trusted Apple media adapter fixtures
+        working-directory: mobile/afc
+        run: go test -mod=readonly ./...
       - run: rustup toolchain install 1.99.1 --profile minimal
       - run: cargo test --release --locked
       - run: cargo build --release --locked --manifest-path desktop/Cargo.toml
@@ -115,6 +119,13 @@ jobs:
           set -eu
           version=$(target/release/omnirecovery --version | cut -d ' ' -f 2)
           mkdir -p package staging/DEBIAN staging/usr/bin staging/usr/share/applications staging/usr/share/icons/hicolor/256x256/apps
+          python3 desktop/scripts/stage-afc.py linux-amd64 staging/usr/bin
+          staging/usr/bin/omnirecovery-afc --help
+          sudo python3 desktop/tests/afc-protocol.py --packaged staging/usr/bin/omnirecovery-afc
+          install -D -m 644 staging/usr/bin/AFC-NOTICES.txt staging/usr/share/doc/omnirecovery/AFC-NOTICES.txt
+          rm staging/usr/bin/AFC-NOTICES.txt
+          install -m 644 LICENSE staging/usr/share/doc/omnirecovery/copyright
+          install -m 644 THIRD_PARTY_NOTICES.md staging/usr/share/doc/omnirecovery/THIRD_PARTY_NOTICES.md
           install -m 755 target/release/omnirecovery staging/usr/bin/omnirecovery
           install -m 755 desktop/target/release/omnirecovery-desktop staging/usr/bin/omnirecovery-desktop
           install -m 644 desktop/icons/icon.png staging/usr/share/icons/hicolor/256x256/apps/omnirecovery.png
@@ -125,7 +136,8 @@ jobs:
           Priority: optional
           Architecture: amd64
           Maintainer: OmniRecovery contributors
-          Depends: libc6 (>= 2.35), libgcc-s1, libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0, libayatana-appindicator3-1
+          Depends: libc6 (>= 2.35), libgcc-s1, libmtp9 | libmtp9t64, libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0, libayatana-appindicator3-1
+          Recommends: usbmuxd, adb, libimobiledevice-utils, gvfs-backends, sleuthkit, testdisk, gphoto2, foremost, scalpel
           Description: Local data recovery and forensic inspection
            OmniRecovery desktop workspace and standalone command-line engine.
           CONTROL
@@ -139,7 +151,7 @@ jobs:
           Categories=Utility;System;
           ENTRY
           dpkg-deb --root-owner-group --build staging "package/OmniRecovery-$version-linux-x64.deb"
-          tar -czf "package/OmniRecovery-$version-linux-cli-x64.tar.gz" -C staging/usr/bin omnirecovery -C "$GITHUB_WORKSPACE" LICENSE
+          tar -czf "package/OmniRecovery-$version-linux-cli-x64.tar.gz" -C staging/usr/bin omnirecovery omnirecovery-afc -C staging/usr/share/doc/omnirecovery AFC-NOTICES.txt -C "$GITHUB_WORKSPACE" LICENSE THIRD_PARTY_NOTICES.md
       - name: Install and exercise the published Linux binaries
         run: |
           set -eu
@@ -152,6 +164,22 @@ jobs:
           mkdir -p /tmp/omnirecovery-headless
           tar -xf package/*-linux-cli-x64.tar.gz -C /tmp/omnirecovery-headless
           env -u DISPLAY /tmp/omnirecovery-headless/omnirecovery --version
+          /tmp/omnirecovery-headless/omnirecovery-afc --help
+          cmp /usr/bin/omnirecovery /tmp/omnirecovery-headless/omnirecovery
+          cmp /usr/bin/omnirecovery-afc /tmp/omnirecovery-headless/omnirecovery-afc
+          (
+            export XDG_RUNTIME_DIR="$(mktemp -d)"
+            omnirecovery portable-devices mtp > "$XDG_RUNTIME_DIR/direct.json"
+            root="$XDG_RUNTIME_DIR/gvfs/mtp:host=Training_USB"
+            mkdir -p "$root/DCIM"
+            cp desktop/assets/demo.jpg "$root/DCIM/sample.jpg"
+            omnirecovery portable-devices mtp > "$XDG_RUNTIME_DIR/phones.json"
+            id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["id"])' "$XDG_RUNTIME_DIR/phones.json")
+            omnirecovery portable-list mtp "$id" "$id/DCIM" > "$XDG_RUNTIME_DIR/files.json"
+            file=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["id"])' "$XDG_RUNTIME_DIR/files.json")
+            omnirecovery portable-save mtp "$id" "$file" "$XDG_RUNTIME_DIR/copy.jpg"
+            cmp "$XDG_RUNTIME_DIR/copy.jpg" desktop/assets/demo.jpg
+          )
           xvfb-run -a bash -euc '
             LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 omnirecovery-desktop > /tmp/omnirecovery-desktop.log 2>&1 &
             app=$!
@@ -162,13 +190,21 @@ jobs:
               cat /tmp/omnirecovery-desktop.log
             }
             trap cleanup EXIT
-            timeout 35s xdotool search --sync --onlyvisible --name "^OmniRecovery$"
+            wait_for_title() {
+              for attempt in {1..40}; do
+                if xdotool search --onlyvisible --name ".*" getwindowname %@ | grep -Eq -- "$1"; then return 0; fi
+                sleep 1
+              done
+              xdotool search --onlyvisible --name ".*" getwindowname %@ || true
+              return 1
+            }
+            wait_for_title "^OmniRecovery — Recovery toolbox$"
             LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 omnirecovery-desktop --tool-window scan >> /tmp/omnirecovery-desktop.log 2>&1 &
             scan=$!
             LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 omnirecovery-desktop --tool-window repair >> /tmp/omnirecovery-desktop.log 2>&1 &
             repair=$!
-            timeout 35s xdotool search --sync --onlyvisible --name "Scan media$"
-            timeout 35s xdotool search --sync --onlyvisible --name "Repair files$"
+            wait_for_title "Scan media$"
+            wait_for_title "Repair damaged files$"
             kill -0 "$app" "$scan" "$repair"
           '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

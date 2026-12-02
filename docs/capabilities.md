@@ -1,6 +1,6 @@
 # Capability matrix
 
-Rows below describe engineering targets. The current [Android development CLI](android-recovery.md) analyzes existing raw and Android sparse images, inventories existing logical exports and compares before/after captures. Support claims for devices will include the tested OS version, architecture, device or image format version, acquisition method, and recovery outcome. See the [validation plan](validation.md).
+Rows below describe engineering targets. The current preview includes the Rust CLI/library, Tauri desktop and Kotlin Android companion. Implemented and partial mobile workflows are tracked in the [mobile build plan](mobile-build-plan.md), [project audit](PROJECT_AUDIT.md) and [current mobile guide](mobile-workflows.md). A target row does not establish tested device support. Device claims require the tested OS version, architecture, format, acquisition method and observed outcome. See the [validation plan](validation.md).
 
 ## Image scan options in the development CLI
 

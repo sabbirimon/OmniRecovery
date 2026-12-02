@@ -20,6 +20,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -44,6 +46,11 @@ class MainActivity : Activity() {
     private lateinit var backupConfirm: EditText
     private lateinit var progress: ProgressBar
     private var running = false
+    private lateinit var inspectionKeyword: EditText
+    private lateinit var inspectFiles: Button
+    private lateinit var inspectionStatus: TextView
+    private lateinit var exportInspection: Button
+    private var inspectionReport: String? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -61,10 +68,42 @@ class MainActivity : Activity() {
             background = rounded(NAVY)
             setPadding(dp(20), dp(20), dp(20), dp(20))
             addView(label("OmniRecovery", 15f, Color.rgb(176, 205, 255), true))
-            addView(label("Backup & restore", 28f, Color.WHITE, true), row(top = 7))
-            addView(label("Create an encrypted file backup or restore an archive from a computer or another phone.", 15f, Color.WHITE), row(top = 7))
+            addView(label("Mobile evidence workspace", 28f, Color.WHITE, true), row(top = 7))
+            addView(label("Inspect selected files, search for text, and verify backups.", 15f, Color.WHITE), row(top = 7))
         }
         body.addView(header, row())
+        val inspection = card("Inspect accessible files")
+        inspection.addView(label("Choose current files from local storage, an SD card, or USB OTG through Android's file picker. Inspect format hints, hashes, and exact duplicates.", 14f, MUTED), row(top = 6))
+        inspection.addView(label("Exact keyword (optional)", 14f, MUTED), row(top = 8))
+        inspectionKeyword = EditText(this).apply {
+            hint = "Search UTF-8 text"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(256))
+        }
+        inspection.addView(inspectionKeyword, row())
+        inspectFiles = action("Choose files to inspect", true) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            }, PICK_INSPECT_FILES)
+        }
+        inspection.addView(inspectFiles, row(top = 8))
+        inspectionStatus = label("Inspect up to 128 files, 256 MiB per file, and 512 MiB per selection. Format hints require further validation. Deleted internal storage needs a separate acquisition method.", 14f, MUTED)
+        inspection.addView(inspectionStatus, row(top = 8))
+        exportInspection = action("Export inspection report", false) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "OmniRecovery-file-inspection.json")
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            }, SAVE_INSPECTION)
+        }
+        inspection.addView(exportInspection, row(top = 8))
+        body.addView(inspection, row(top = 14))
         val sourceCard = card("Backup archive")
         pickArchive = action("Choose .omnibackup file", false) { chooseArchive() }
         sourceCard.addView(pickArchive, row(top = 10))
@@ -170,6 +209,22 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
+        if (requestCode == PICK_INSPECT_FILES) {
+            val files = data?.clipData?.let { clip ->
+                (0 until minOf(clip.itemCount, 129)).map { clip.getItemAt(it).uri }.distinct()
+            } ?: listOfNotNull(data?.data)
+            if (files.size !in 1..128) {
+                inspectionStatus.text = "Choose between 1 and 128 files."
+                return
+            }
+            startInspection(files)
+            return
+        }
+        if (requestCode == SAVE_INSPECTION) {
+            val output = data?.data ?: return
+            saveInspection(output)
+            return
+        }
         if (requestCode == PICK_BACKUP_FILES) {
             backupFiles = data?.clipData?.let { clip ->
                 (0 until minOf(clip.itemCount, 1025)).map { clip.getItemAt(it).uri }.distinct()
@@ -328,6 +383,9 @@ class MainActivity : Activity() {
     }
 
     private fun updateControls() {
+        inspectionKeyword.isEnabled = !running
+        inspectFiles.isEnabled = !running
+        exportInspection.isEnabled = !running && inspectionReport != null
         pickArchive.isEnabled = !running
         pickDestination.isEnabled = !running
         password.isEnabled = !running
@@ -338,6 +396,94 @@ class MainActivity : Activity() {
         backupConfirm.isEnabled = !running
         createBackup.isEnabled = !running && backupFiles.isNotEmpty()
         progress.visibility = if (running) View.VISIBLE else View.GONE
+    }
+
+    private fun startInspection(files: List<Uri>) {
+        val keyword = inspectionKeyword.text.toString()
+        inspectionReport = null
+        running = true
+        inspectionStatus.text = "Reading and hashing selected files…"
+        updateControls()
+        executor.execute {
+            val records = JSONArray()
+            val counts = sortedMapOf<String, Int>()
+            val hashes = mutableSetOf<String>()
+            var totalMatches = 0L
+            var duplicates = 0
+            var bytes = 0L
+            var skipped = 0
+            val budget = 512L * 1024 * 1024
+            for (uri in files) {
+                if (bytes >= budget) { skipped++; continue }
+                try {
+                    val name = (displayName(uri) ?: "Selected file").take(512)
+                    val source = contentResolver.openInputStream(uri) ?: throw IOException()
+                    val record = source.use { FileInspection.inspect(name, it, minOf(256L * 1024 * 1024, budget - bytes), keyword) }
+                    bytes += record.bytes
+                    counts[record.kind] = (counts[record.kind] ?: 0) + 1
+                    val duplicate = record.sha256?.let { !hashes.add(it) } ?: false
+                    if (duplicate) duplicates++
+                    totalMatches += record.matchCount
+                    records.put(JSONObject().put("name", record.name).put("kind", record.kind)
+                        .put("observed_bytes", record.bytes).put("sha256", record.sha256 ?: JSONObject.NULL)
+                        .put("state", record.state).put("exact_duplicate", duplicate)
+                        .put("keyword_matches", if (record.sha256 != null) record.matchCount else JSONObject.NULL)
+                        .put("byte_offsets", JSONArray(record.offsets)))
+                } catch (_: Exception) {
+                    skipped++
+                }
+            }
+            val report = JSONObject().put("schema_version", 2).put("engine", "OmniRecovery Android")
+                .put("keyword_utf8", keyword).put("total_keyword_matches", totalMatches)
+                .put("scope", "User-selected current accessible files. Format hints and hashes.")
+                .put("records", records).put("exact_duplicates", duplicates).put("skipped", skipped).toString(2)
+            runOnUiThread {
+                if (!isDestroyed) {
+                    inspectionReport = report
+                    inspectionStatus.text = counts.entries.joinToString("\n") { "${it.key}: ${it.value}" } +
+                        (if (keyword.isEmpty()) "" else "\nKeyword matches in fully read files: $totalMatches") +
+                        "\nExact duplicates: $duplicates · skipped: $skipped\n" +
+                        if (counts.containsKey("WhatsApp encrypted backup candidate"))
+                            "For an encrypted WhatsApp backup, use Artifact records on desktop with the matching owner-supplied key."
+                        else "Use Backup & restore below to preserve selected files."
+                    running = false
+                    updateControls()
+                }
+            }
+        }
+    }
+
+    private fun saveInspection(uri: Uri) {
+        val report = inspectionReport ?: return
+        running = true
+        updateControls()
+        executor.execute {
+            val message = try {
+                val bytes = report.toByteArray(Charsets.UTF_8)
+                (contentResolver.openOutputStream(uri, "w") ?: throw IOException()).use { it.write(bytes) }
+                val saved = (contentResolver.openInputStream(uri) ?: throw IOException()).use { source ->
+                    val result = ByteArray(bytes.size + 1)
+                    var count = 0
+                    while (count < result.size) {
+                        val next = source.read(result, count, result.size - count)
+                        if (next < 0) break
+                        count += next
+                    }
+                    result.copyOf(count)
+                }
+                check(saved.contentEquals(bytes))
+                "Inspection report saved and verified."
+            } catch (_: Exception) {
+                "Could not verify the saved report. Check access and available space."
+            }
+            runOnUiThread {
+                if (!isDestroyed) {
+                    inspectionStatus.text = message
+                    running = false
+                    updateControls()
+                }
+            }
+        }
     }
 
     private fun create(parent: Uri, mime: String, name: String): Uri =
@@ -384,6 +530,8 @@ class MainActivity : Activity() {
         const val PICK_DESTINATION = 11
         const val PICK_BACKUP_FILES = 12
         const val CREATE_BACKUP = 13
+        const val PICK_INSPECT_FILES = 14
+        const val SAVE_INSPECTION = 15
         val BACKGROUND = Color.rgb(242, 247, 252)
         val NAVY = Color.rgb(20, 45, 82)
         val BLUE = Color.rgb(34, 87, 207)

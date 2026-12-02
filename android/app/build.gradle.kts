@@ -10,7 +10,11 @@ android {
         applicationId = "local.omnirecovery.phone"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.3.10"
+        versionCode = 14
+        versionName = "0.3.14"
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

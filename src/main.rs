@@ -29,6 +29,25 @@ enum Command {
 
 #[derive(Subcommand)]
 enum EvidenceCommand {
+    /// Inspect supported databases and collector reports in an acquired Android or iOS export.
+    AnalyzeMobileExport {
+        source: PathBuf,
+        destination: PathBuf,
+    },
+    /// Run selected image engines and save individual results and a combined summary.
+    ImageSuite {
+        image: PathBuf,
+        destination: PathBuf,
+        #[arg(long, value_enum, required = true, value_delimiter = ',')]
+        engines: Vec<omnirecovery::ImageCheck>,
+    },
+    /// Decrypt a supplied WhatsApp backup with an installed wa-crypt-tools helper.
+    DecryptWhatsapp {
+        source: PathBuf,
+        destination: PathBuf,
+        #[arg(long)]
+        key_file: PathBuf,
+    },
     /// Run an installed ALEAPP or iLEAPP parser against a verified export copy.
     AnalyzeLeapp {
         #[arg(value_enum)]
@@ -75,6 +94,16 @@ enum EvidenceCommand {
     PhotorecCarve {
         image: PathBuf,
         destination: PathBuf,
+    },
+    /// Scan a raw image with bulk_extractor, Foremost or Scalpel.
+    AnalyzeImage {
+        #[arg(value_enum)]
+        engine: omnirecovery::ImageEngine,
+        image: PathBuf,
+        destination: PathBuf,
+        /// Custom signature file for Foremost or Scalpel.
+        #[arg(long)]
+        config: Option<PathBuf>,
     },
     /// Import a FQLite CASE JSON-LD report.
     ImportFqlite {
@@ -179,6 +208,18 @@ enum EvidenceCommand {
 
 #[derive(Subcommand)]
 enum DeviceCommand {
+    /// List available Android MTP or trusted iOS file-sharing devices.
+    PortableDevices { #[arg(value_enum)] transport: omnirecovery::PortableTransport },
+    /// List a device folder (empty folder ID selects its root).
+    PortableList { #[arg(value_enum)] transport: omnirecovery::PortableTransport, device: String, #[arg(default_value="")] folder:String },
+    /// Save an exposed file to a new local path and hash the downloaded bytes.
+    PortableSave { #[arg(value_enum)] transport: omnirecovery::PortableTransport, device:String, file:String, target:PathBuf, #[arg(long)] expected_bytes:Option<u64> },
+    /// Diagnose installed mobile helpers and USB debugging authorization.
+    DeviceDoctor {
+        /// Include local installation paths and phone identifiers in diagnostic JSON.
+        #[arg(long)]
+        include_identifiers: bool,
+    },
     /// Pair an Android device using its displayed local Wireless debugging code.
     PairAndroid { address: String },
     /// Connect to the device's advertised Wireless debugging address.
@@ -236,6 +277,9 @@ enum DeviceCommand {
         transport: Transport,
         #[arg(long, value_enum, default_value = "files")]
         category: omnirecovery::PhoneCategory,
+        /// List direct children of a shared folder, including empty directories.
+        #[arg(long)]
+        folder: Option<String>,
     },
     /// Copy a single shared Android file to a new local destination and verify it.
     ExportAndroidFile {
@@ -461,8 +505,27 @@ fn run_agent(source: &Path, mut output: impl Write) -> Result<(), Box<dyn std::e
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = Cli::parse().command;
+    // libmtp writes informational messages to C stdout, including during enumeration.
+    // Keep those on stderr and preserve the original descriptor exclusively for JSON.
+    #[cfg(unix)]
+    let mut output: Box<dyn Write> = if matches!(&command,
+        Command::Device(DeviceCommand::PortableDevices { .. } | DeviceCommand::PortableList { .. } | DeviceCommand::PortableSave { .. }))
+    {
+        use std::os::fd::AsFd;
+        let json = std::fs::File::from(io::stdout().as_fd().try_clone_to_owned()?);
+        if unsafe { libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) } == -1 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Box::new(json)
+    } else {
+        Box::new(io::stdout().lock())
+    };
+    #[cfg(not(unix))]
     let mut output = io::stdout().lock();
     match command {
+        Command::Device(DeviceCommand::PortableDevices{transport}) => serde_json::to_writer_pretty(&mut output,&transport.devices()?)?,
+        Command::Device(DeviceCommand::PortableList{transport, device, folder}) => serde_json::to_writer_pretty(&mut output,&transport.list(&device,&folder)?)?,
+        Command::Device(DeviceCommand::PortableSave{transport, device, file, target,expected_bytes}) => serde_json::to_writer_pretty(&mut output,&transport.save(&device,&file,&target,expected_bytes)?)?,
         Command::Evidence(EvidenceCommand::AnalyzeLeapp {
             engine,
             input,
@@ -521,6 +584,39 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::to_writer_pretty(
                 &mut output,
                 &omnirecovery::photorec_carve(&image, &destination)?,
+            )?;
+        }
+        Command::Evidence(EvidenceCommand::AnalyzeImage {
+            engine,
+            image,
+            destination,
+            config,
+        }) => {
+            let report = omnirecovery::analyze_raw_features(
+                engine,
+                &image,
+                &destination,
+                config.as_deref(),
+            )?;
+            serde_json::to_writer_pretty(&mut output, &report)?;
+        }
+        Command::Evidence(EvidenceCommand::AnalyzeMobileExport {
+            source,
+            destination,
+        }) => {
+            serde_json::to_writer_pretty(
+                &mut output,
+                &omnirecovery::analyze_mobile_export(&source, &destination)?,
+            )?;
+        }
+        Command::Evidence(EvidenceCommand::ImageSuite {
+            image,
+            destination,
+            engines,
+        }) => {
+            serde_json::to_writer_pretty(
+                &mut output,
+                &omnirecovery::analyze_image_suite(&image, &destination, &engines)?,
             )?;
         }
         Command::Evidence(EvidenceCommand::ImportFqlite {
@@ -594,6 +690,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &mut output,
                 &serde_json::json!({"status": "normal_boot_requested"}),
             )?;
+        }
+        Command::Device(DeviceCommand::DeviceDoctor {
+            include_identifiers,
+        }) => {
+            let diagnosis = omnirecovery::diagnose_devices();
+            let report = if include_identifiers {
+                serde_json::to_value(diagnosis)?
+            } else {
+                diagnosis.redacted()
+            };
+            serde_json::to_writer_pretty(&mut output, &report)?;
         }
         Command::Device(DeviceCommand::FastbootDevices) => {
             serde_json::to_writer_pretty(&mut output, &omnirecovery::android_fastboot_devices()?)?
@@ -714,6 +821,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let report = omnirecovery::ai_triage(&scan, &model, remote_url.as_deref())?;
             serde_json::to_writer_pretty(&mut output, &report)?;
         }
+        Command::Evidence(EvidenceCommand::DecryptWhatsapp {
+            source,
+            destination,
+            key_file,
+        }) => {
+            serde_json::to_writer_pretty(
+                &mut output,
+                &omnirecovery::decrypt_whatsapp_backup(&source, &key_file, &destination)?,
+            )?;
+        }
         Command::Evidence(EvidenceCommand::Artifacts {
             source,
             kind,
@@ -814,8 +931,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             id,
             transport,
             category,
+            folder,
         }) => {
-            let report = omnirecovery::browse_android_files(transport, &id, category)?;
+            let report = match folder {
+                Some(dir) if matches!(category, omnirecovery::PhoneCategory::Files) => {
+                    omnirecovery::browse_android_directory(transport, &id, &dir)?
+                }
+                Some(_) => return Err("--folder requires the files category".into()),
+                None => omnirecovery::browse_android_files(transport, &id, category)?,
+            };
             serde_json::to_writer_pretty(&mut output, &report)?;
         }
         Command::Device(DeviceCommand::ExportAndroidFile {

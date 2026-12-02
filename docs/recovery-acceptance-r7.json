@@ -1,0 +1,54 @@
+{
+  "time_utc": "2026-12-02T07:01:31.111648+00:00",
+  "system": "macOS-15.8.3-x86_64-i386-64bit-Mach-O",
+  "version": "omnirecovery 0.3.17",
+  "binary_sha256": "c2f41a4757983e416066be35d2529e3fbf0ca23c0e40cab2258158bf9f3155fc",
+  "external_engines_requested": true,
+  "fixture_image_sha256": "99dc30a22ae66a2843b5def0353ad681a3924ee7ad47fa23f4457d0723f7f99a",
+  "original_png_sha256": "2e0813816aff5a6392976ae69434cef2566c7637777b053d5b8321df4805a461",
+  "checks": [
+    {
+      "case": "FAT32 deleted file and reused cluster",
+      "result": "pass"
+    },
+    {
+      "case": "Recovery safeguards",
+      "result": "pass"
+    },
+    {
+      "case": "Signature carving and SHA-256 verification",
+      "result": "pass"
+    },
+    {
+      "case": "Damaged PNG repair",
+      "result": "pass"
+    },
+    {
+      "case": "Image clone and tamper detection",
+      "result": "pass"
+    },
+    {
+      "case": "Image and logical export comparison",
+      "result": "pass"
+    },
+    {
+      "case": "Sleuth Kit deleted entry extraction",
+      "result": "pass"
+    },
+    {
+      "case": "PhotoRec carving",
+      "result": "pass"
+    },
+    {
+      "case": "Source images preserved",
+      "result": "pass"
+    },
+    {
+      "case": "Sharp AQUOS R7 MediaStore trash and verified export",
+      "result": "pass",
+      "model": "A202SH",
+      "original_sha256": "ef3f7ffa58bbd7a8017e26e8f09d08e5fecad1417a4c67ac08f335b5764195cf",
+      "recovered_sha256": "ef3f7ffa58bbd7a8017e26e8f09d08e5fecad1417a4c67ac08f335b5764195cf"
+    }
+  ]
+}

@@ -1,23 +1,35 @@
 mod acquisition;
 mod ai;
+mod analysis_suite;
+pub use analysis_suite::{ImageCheck, analyze_image_suite, analyze_mobile_export};
 mod android_wifi;
 mod artifacts;
 mod backup;
 mod catalogue;
+mod chat_backup;
 mod cloud;
 mod custody;
+mod device_doctor;
 mod device_service;
 mod external_analysis;
 mod fat32;
+mod gallery_cache;
+pub use gallery_cache::extract_gallery_cache;
 mod http;
 mod media;
 mod partitions;
 mod phone_browse;
 mod phone_transfer;
+mod portable;
+pub mod portable_mtp;
+pub mod portable_ios;
+pub use portable::{PortableDevice, PortableEntry, PortableTransport};
 mod reconstruct;
 mod repair;
 mod snapshot;
 mod source;
+mod telegram;
+mod upstream_reports;
 
 use std::collections::BTreeMap;
 use std::fs::{File, Metadata};
@@ -34,13 +46,13 @@ use source::{
 #[cfg(target_os = "linux")]
 pub use acquisition::acquire_disk;
 pub use acquisition::{
-    AcquisitionReport, AndroidScope, DetectedDevice, Transport, acquire_device, acquire_image,
-    detect_devices, verify_acquisition,
+    AcquisitionReport, AndroidScope, DetectedDevice, Transport, acquire_device,
+    acquire_device_scopes, acquire_image, detect_devices, verify_acquisition,
 };
 pub use acquisition::{
     CaptureHistory, CaptureHistoryEntry, capture_history, verify_capture_in_history,
 };
-pub use ai::{AiTriage, ai_triage};
+pub use ai::{AiTriage, ai_connection_guidance, ai_triage, investigation_plan};
 pub use android_wifi::{connect_android_wifi, pair_android_wifi};
 pub use artifacts::{ArtifactKind, ArtifactReport, inspect_artifact};
 pub use backup::{
@@ -50,6 +62,7 @@ pub use backup::{
 pub use catalogue::{
     Catalogue, CatalogueEntry, FileCategory, catalogue, catalogue_file, verify_file,
 };
+pub use chat_backup::decrypt_whatsapp_backup;
 pub use cloud::{
     CloudDownload, google_drive_download, google_drive_trash, google_photos_download,
     google_photos_list, google_photos_session,
@@ -60,13 +73,18 @@ pub use custody::{
 pub use custody::{
     CustodyAction, CustodyHead, append_custody, generate_custody_key, verify_custody,
 };
+pub use device_doctor::{DeviceDiagnosis, diagnose_devices};
 pub use device_service::{
     AndroidDetails, AndroidStorage, IosRecoveryDevice, MirrorAudio, MirrorOptions, MirrorProfile,
-    MirrorVideo, android_fastboot_devices, inspect_android_details, ios_enter_recovery,
-    ios_exit_recovery, ios_recovery_status, start_android_mirror, start_android_preview,
+    MirrorVideo, android_fastboot_devices, device_terminal, inspect_android_details,
+    ios_enter_recovery, ios_exit_recovery, ios_recovery_status, start_android_mirror,
+    start_android_preview, terminal_commands,
 };
+mod examination;
+pub use examination::{KeywordReport, forensic_helpers, search_evidence};
 pub use external_analysis::{
-    LeappEngine, LeappInput, analyze_leapp, import_fqlite_report, photorec_carve, testdisk_list,
+    ImageEngine, LeappEngine, LeappInput, analyze_leapp, analyze_raw_features, filesystem_bodyfile,
+    import_fqlite_report, memory_processes, photorec_carve, photorec_carve_format, testdisk_list,
     tsk_deleted, tsk_deleted_entries, tsk_recover,
 };
 pub use fat32::{
@@ -75,7 +93,10 @@ pub use fat32::{
 pub use media::MediaType;
 pub use partitions::{Partition, PartitionMap};
 pub use phone_browse::{
-    LivePhoneFile, LivePhoneFiles, PhoneCategory, browse_android_files, export_android_file,
+    LivePhoneFile, LivePhoneFiles, PhoneCategory, android_shared_volumes, browse_android_directory,
+    browse_android_files, browse_android_volume, device_screen_frame, device_screen_frame_sized,
+    export_android_file, export_volume_file, preview_android_photo, preview_volume_photo,
+    scan_android_categories, scan_android_volume,
 };
 pub use phone_transfer::{
     PhoneBackupReport, PhoneDelivery, PhoneFolder, backup_android_folders, deliver_phone_archive,
@@ -657,7 +678,8 @@ pub fn export_recovery(
     Ok(finding)
 }
 
-pub(crate) fn write_verified_new(destination: &Path, bytes: &[u8], sha256: &str) -> io::Result<()> {
+/// Save a new file after verifying its on-disk SHA-256 against the expected digest.
+pub fn write_verified_new(destination: &Path, bytes: &[u8], sha256: &str) -> io::Result<()> {
     use std::io::Write;
 
     let parent = destination

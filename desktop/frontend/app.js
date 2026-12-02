@@ -8,7 +8,6 @@ let busy = false;
 let scanReport = null;
 let activeFinding = null;
 let repairReport = null;
-let mediaSaving = false;
 
 function size(bytes) {
   if (!Number.isFinite(bytes)) return 'Unavailable';
@@ -39,6 +38,7 @@ function controls() {
   el('capture-kind').disabled = busy;
   el('start-scan').disabled ||= !selections.has('image');
   el('start-repair').disabled ||= !selections.has('damaged');
+  el('auto-repair').disabled ||= !selections.has('damaged');
   el('start-compare').disabled ||= !selections.has(captureSlot('before')) || !selections.has(captureSlot('after'));
   el('save-finding').disabled ||= activeFinding === null;
   el('save-repaired').disabled ||= repairReport?.status !== 'repair_available';
@@ -67,6 +67,7 @@ function setSelection(slot, selected, label, placeholder) {
   if (selected) selections.set(slot, selected);
   const current = selections.get(slot);
   el(label).textContent = current ? `${current.name}${current.bytes === null ? '' : ` · ${size(current.bytes)}`}` : placeholder;
+  document.dispatchEvent(new Event('selection-changed'));
 }
 
 function pick(button, slot, label, reset) {
@@ -91,6 +92,10 @@ function showView(id) {
       el('password').value = '';
       el('confirm-password').value = '';
     }
+    const heading = el(id)?.querySelector('h1')?.textContent || 'Evidence workspace';
+    el('current-location').textContent = heading;
+    document.title = 'OmniRecovery — ' + heading;
+    window.__TAURI__?.window?.getCurrentWindow()?.setTitle(document.title).catch(() => {});
     document.scrollingElement.scrollTop = 0;
     status('');
     document.dispatchEvent(new CustomEvent('view-changed', {detail: id}));
@@ -129,6 +134,7 @@ function clearPreview() {
 
 function resetScan() {
   scanReport = null;
+  el('carve-result').hidden=true;
   clearPreview();
   el('scan-output').hidden = true;
   el('source-hex-panel').open = false;
@@ -143,8 +149,23 @@ function readBound(input, fallback) {
   return Number(value);
 }
 
+function updateImageMethod(){
+  const carve=el('scan-media').value.startsWith('carve-');
+  el('carve-info').hidden=!carve;
+  el('storage').parentElement.hidden=carve;
+  el('scan-range-settings').hidden=carve;
+  el('start-scan').textContent=carve?'Choose output and carve':'Scan disk image';
+}
+el('scan-media').addEventListener('change',()=>{resetScan();updateImageMethod();});
 async function scan() {
   resetScan();
+  if(el('scan-media').value.startsWith('carve-')){
+    const report=await invoke('carve_scan_image',{format:el('scan-media').value.slice(6)});
+    if (!report) return '';
+    el('carve-result').hidden=false;
+    el('carve-result').textContent=report.candidates+' carved candidates · '+report.output;
+    return 'PhotoRec finished.';
+  }
   scanReport = await invoke('scan_image', {storage: el('storage').value, offset: readBound('offset', 0), length: readBound('length', null), media: el('scan-media').value || null});
   metrics('scan-metrics', [
     ['Validated findings', number.format(scanReport.findings.length)],
@@ -221,6 +242,7 @@ el('demo-image').addEventListener('click', () => run('Scanning the demo image…
   setSelection('image', await invoke('demo_image'), 'image-name', 'Choose an image.');
   el('storage').value = 'memory-card';
   el('scan-media').value = '';
+  updateImageMethod();
   el('offset').value = '';
   el('length').value = '';
   el('type-filter').value = '';
@@ -248,7 +270,7 @@ for (const [id, kind] of [['save-scan-report','scan'], ['save-compare-report','c
 }
 
 for (const [id, repair] of [['save-finding', false], ['save-repaired', true]]) {
-  el(id).addEventListener('click', () => run('Choose a destination on a different physical drive…', async () => {
+  el(id).addEventListener('click', () => run(repair ? 'Choose where to save the repaired copy…' : 'Choose a destination on a different physical drive…', async () => {
     const name = await invoke('save_media', {repair, index: repair ? 0 : activeFinding});
     return name ? `Verified and saved ${name}.` : '';
   }));
@@ -288,7 +310,7 @@ function resetRepair() {
   el('save-repaired').hidden = true;
 }
 pick('pick-damaged', 'damaged', 'damaged-name', resetRepair);
-el('start-repair').addEventListener('click', () => run('Checking file structure and repair candidates…', async () => {
+async function assessRepair(saveAutomatically) {
   resetRepair();
   repairReport = await invoke('repair_file', {expected: el('original-hash').value.trim() || null});
   describe('repair-detail', [
@@ -299,20 +321,28 @@ el('start-repair').addEventListener('click', () => run('Checking file structure 
   ]);
   el('repair-output').hidden = false;
   if (repairReport.status === 'repair_available') {
+    el('save-repaired').hidden = false;
+    if (saveAutomatically) {
+      const name = await invoke('save_media', {repair: true, index: 0});
+      return name ? `Verified and saved ${name}.` : 'Repair available. Choose Save repaired file to finish.';
+    }
     if (['jpeg', 'png'].includes(repairReport.media_type)) {
       const media = await invoke('preview_media', {repair: true, index: 0});
       el('repair-image').src = media.url;
       el('repair-picture').hidden = false;
     }
-    el('save-repaired').hidden = !mediaSaving;
   }
   return 'Repair assessment finished.';
-}));
+}
+el('start-repair').addEventListener('click', () =>
+  run('Checking file structure and repair candidates…', () => assessRepair(false)));
+el('auto-repair').addEventListener('click', () =>
+  run('Looking for a verified repair…', () => assessRepair(true)));
+el('original-hash').addEventListener('input', () => { resetRepair(); controls(); });
 
 
 controls();
 invoke('media_saving_available').then(available => {
-  mediaSaving = available;
   el('save-finding').hidden = !available;
-  el('save-repaired').hidden = !available || repairReport?.status !== 'repair_available';
+  el('save-repaired').hidden = repairReport?.status !== 'repair_available';
 }).catch(() => {});
