@@ -1,0 +1,37 @@
+name: iPhone and iPad companion
+on:
+  workflow_dispatch:
+  push:
+    paths: ['ios/**', '.github/workflows/apple-mobile.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Build sideload payload
+        run: |
+          set -eu
+          xcodebuild -project ios/OmniRecovery.xcodeproj -scheme OmniRecovery -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" CODE_SIGNING_ALLOWED=NO build
+          mkdir -p "$RUNNER_TEMP/archive/Payload" package
+          ditto "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/OmniRecovery.app" "$RUNNER_TEMP/archive/Payload/OmniRecovery.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/archive/Payload" package/OmniRecovery-0.3.18-ios-ipados-unsigned.ipa
+          unzip -tq package/*.ipa
+      - name: Launch on iPhone and iPad simulators
+        run: |
+          set -eu
+          xcodebuild -project ios/OmniRecovery.xcodeproj -scheme OmniRecovery -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/simulator" build
+          for family in iPhone iPad; do
+            device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for rt,ds in json.load(sys.stdin)["devices"].items() if ".iOS-" in rt for d in ds if d["name"].startswith(sys.argv[1])))' "$family")
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl install "$device" "$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/OmniRecovery.app"
+            xcrun simctl launch "$device" local.omnirecovery.companion
+            xcrun simctl shutdown "$device"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-mobile-companion
+          path: package/*.ipa
