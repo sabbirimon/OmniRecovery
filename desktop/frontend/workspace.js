@@ -1138,7 +1138,9 @@ function renderPhones() {
   el('add-phone').hidden = Boolean(phoneBinding);
   el('phone-sidebar').replaceChildren(...[...usbPhones, ...wirelessPhones].filter(matchesPhoneBinding).map(phone => {
     const item = text('button', '', 'phone-sidebar-device');
-    item.append(menuIcon('phone'), text('span', phone.name));
+    const art = text('span', '', 'sidebar-device-art');
+    art.append(productArt(phone));
+    item.append(art, text('span', phone.name));
     item.dataset.action = '';
     if (phone === current && !el('my-devices').hidden) item.setAttribute('aria-current', 'true');
     item.addEventListener('click', () => {

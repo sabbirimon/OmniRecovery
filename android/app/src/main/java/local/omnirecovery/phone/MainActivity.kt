@@ -151,6 +151,12 @@ class MainActivity : Activity() {
         createBackup = action("Save encrypted backup", true) { chooseBackupOutput() }
         backupCard.addView(createBackup, row(top = 10))
         body.addView(backupCard, row(top = 12))
+        body.addView(Button(this).apply {
+            text = "Report an issue on GitHub"
+            setOnClickListener {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sabbirimon/OmniRecovery/issues/new")))
+            }
+        }, row(top = 12))
         updateControls()
     }
 

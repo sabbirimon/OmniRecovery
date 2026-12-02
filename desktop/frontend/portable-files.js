@@ -22,6 +22,7 @@
   }
 
   function clearDevices() {
+    el('portable-device-art').hidden = true;
     device.replaceChildren(new Option('Choose a device', ''));
     device.disabled = true;
     clearFolder();
@@ -47,7 +48,11 @@
   async function list(path) {
     const request = ++generation;
     clearFolder();
-    const name = device.selectedOptions[0]?.textContent || '';
+    const option = device.selectedOptions[0];
+    const name = option?.textContent || '';
+    const art = el('portable-device-art');
+    art.hidden = !device.value;
+    if (device.value) art.replaceChildren(productArt(presentPhone({name:option.dataset.name || name, transport:transport.value})));
     el('portable-path').textContent = [name, ...path.map(folder => folder.name)].join(' / ');
     up.hidden = !path.length;
     up.onclick = () => list(path.slice(0, -1));
@@ -99,7 +104,9 @@
       if (phoneBinding) devices = devices.filter(item => item.id === phoneBinding.id);
       for (const item of devices) {
         const duplicate = devices.some(other => item !== other && item.name === other.name);
-        device.add(new Option(duplicate ? item.name + ' · ' + item.id.slice(-8) : item.name, item.id));
+        const option = new Option(duplicate ? item.name + ' · ' + item.id.slice(-8) : item.name, item.id);
+        option.dataset.name = item.name;
+        device.add(option);
       }
       device.disabled = devices.length === 0;
       const chosen = previous || (devices.length === 1 ? devices[0].id : '');
@@ -159,6 +166,7 @@
     else {
       ++generation;
       clearFolder();
+      el('portable-device-art').hidden = true;
       status.textContent = 'Choose a device to browse.';
     }
   });

@@ -151,7 +151,7 @@ jobs:
           Categories=Utility;System;
           ENTRY
           dpkg-deb --root-owner-group --build staging "package/OmniRecovery-$version-linux-x64.deb"
-          tar -czf "package/OmniRecovery-$version-linux-cli-x64.tar.gz" -C staging/usr/bin omnirecovery omnirecovery-afc -C staging/usr/share/doc/omnirecovery AFC-NOTICES.txt -C "$GITHUB_WORKSPACE" LICENSE THIRD_PARTY_NOTICES.md
+          tar -czf "package/OmniRecovery-$version-linux-cli-x64.tar.gz" -C staging/usr/bin omnirecovery omnirecovery-afc -C "$GITHUB_WORKSPACE/staging/usr/share/doc/omnirecovery" AFC-NOTICES.txt -C "$GITHUB_WORKSPACE" LICENSE THIRD_PARTY_NOTICES.md
       - name: Install and exercise the published Linux binaries
         run: |
           set -eu

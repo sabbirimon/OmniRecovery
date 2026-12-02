@@ -4,8 +4,9 @@ mod analysis_suite;
 mod destination;
 mod devices;
 mod investigation;
-mod portable_parser;
+mod issue_report;
 mod portable_files;
+mod portable_parser;
 mod records;
 mod security;
 mod tool_window;
@@ -880,12 +881,14 @@ fn main() {
         .manage(startup.clone())
         .manage(workflows::MirrorSession::default())
         .setup(move |app| {
+            issue_report::install(app);
             tool_window::set_title(app, &startup)?;
             Ok(())
         })
         .manage(Arc::new(Mutex::new(workspace)))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            issue_report::issue_report,
             tool_window::tool_startup,
             tool_window::open_tool_window,
             tool_window::open_phone_window,

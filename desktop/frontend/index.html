@@ -17,6 +17,7 @@
   <script src="workspace.js" defer></script>
   <script src="portable-files.js" defer></script>
   <script src="toolbox.js" defer></script>
+<script src="issue-report.js" defer></script>
 </head>
 <body>
   <div class="workspace">
@@ -100,7 +101,7 @@
           <div class="section-top"><div><h2 id="portable-title">USB file browser</h2><p id="portable-help" class="muted"></p></div><button id="portable-refresh" type="button">Refresh USB files</button></div>
           <div class="source-pair">
             <label>File access<select id="portable-transport"><option value="mtp">Android · File transfer (MTP)</option><option value="ios">iPhone or iPad · Trusted media (AFC)</option></select></label>
-            <label>Device to browse<select id="portable-device" disabled><option value="">Choose a device</option></select></label>
+            <span id="portable-device-art" class="inventory-art" hidden></span><label>Device to browse<select id="portable-device" disabled><option value="">Choose a device</option></select></label>
           </div>
           <div class="file-manager-location"><nav id="portable-path" aria-label="USB folder path"></nav><button type="button" id="portable-up" hidden>Up one folder</button></div>
           <div id="portable-ios-actions" class="actions" hidden>
@@ -729,6 +730,24 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
 
       <section id="settings" class="view" aria-labelledby="settings-title" hidden>
         <header class="section-top"><div><h1 id="settings-title">Settings</h1><p>Set defaults for this OmniRecovery workspace.</p></div><button data-action id="reset-settings">Restore defaults</button></header>
+        <form id="issue-form" class="card guide-card">
+          <h2>Report a problem</h2>
+          <p>Reports appear publicly in OmniRecovery’s GitHub Issues. Remove device identifiers, account details and private paths before sharing.</p>
+          <label>Issue title<input name="title" maxlength="180" required></label>
+          <label>What happened?<textarea name="description" rows="4" maxlength="16000" required></textarea></label>
+          <details><summary>Include a process log or other details</summary>
+            <button type="button" name="recent" class="button secondary">Add recent app activity</button>
+            <label>Add a text file (up to 32 KB)<input type="file" name="attachment" accept=".txt,.log,.json,.csv,text/plain"></label>
+            <label>Text to include<textarea name="logs" rows="5" maxlength="32000"></textarea></label>
+          </details>
+          <div class="actions action-row"><button class="button primary" value="browser">Review on GitHub</button>
+            <button class="button secondary" value="submit">Publish with GitHub CLI</button>
+            <button class="button secondary" value="copy" formnovalidate>Copy details</button>
+            <button class="button secondary" value="tracker" formnovalidate>Open issue tracker</button></div>
+          <label><input type="checkbox" name="crashes"> Automatically report crashes on next launch</label>
+          <p>Uses your signed-in GitHub CLI to publish the app version, platform and failure category. Limited to one attempt per day. Logs are optional in manual reports.</p>
+          <p role="status" aria-live="polite"></p>
+        </form>
         <div class="service-workspace">
           <section class="card service-target-panel">
             <h2>Workspace</h2>

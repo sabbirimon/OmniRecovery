@@ -442,21 +442,30 @@ mod windows {
     fn parse_usb(bytes: &[u8]) -> Result<Vec<UsbDevice>, String> {
         let rows: Vec<PnpDevice> =
             serde_json::from_slice(bytes).map_err(|_| "Windows USB inventory is unreadable.")?;
-        let mut phones = std::collections::BTreeMap::<String, UsbDevice>::new();
+        let mut phones = std::collections::BTreeMap::<String, (u8, UsbDevice)>::new();
         let mut devices = Vec::new();
         for row in rows {
+            let wpd = row.class.as_deref() == Some("WPD");
             let Some((key, device, interface)) = classify(row) else {
                 continue;
             };
             if device.platform == "USB peripheral" {
                 devices.push(device);
-            } else if !interface {
-                phones.insert(key, device);
             } else {
-                phones.entry(key).or_insert(device);
+                // Prefer the File Transfer display name over a generic composite USB parent.
+                let named_wpd = wpd
+                    && !device.name.to_ascii_lowercase().contains("mtp")
+                    && !device.name.eq_ignore_ascii_case("portable device");
+                let rank = if named_wpd { 2 } else { u8::from(!interface) };
+                if phones
+                    .get(&key)
+                    .is_none_or(|(previous, _)| rank > *previous)
+                {
+                    phones.insert(key, (rank, device));
+                }
             }
         }
-        devices.extend(phones.into_values());
+        devices.extend(phones.into_values().map(|(_, device)| device));
         Ok(devices)
     }
 
@@ -472,13 +481,17 @@ mod windows {
         let label = name.to_ascii_lowercase();
         let interface = hardware.contains("&MI_");
         let mobile_mtp = row.class.as_deref() == Some("WPD")
-            && (label.contains("mtp") || label.starts_with("sm-"))
+            && (label.contains("mtp")
+                || label.starts_with("sm-")
+                || label == "a202sh"
+                || label.contains("aquos"))
             && [
                 "VID_04E8&",
                 "VID_18D1&",
                 "VID_2717&",
                 "VID_22B8&",
                 "VID_2A70&",
+                "VID_04DD&", // Sharp
             ]
             .iter()
             .any(|vendor_id| hardware.starts_with(vendor_id));
@@ -532,6 +545,18 @@ mod windows {
             },
             interface,
         ))
+    }
+
+    #[test]
+    fn windows_keeps_model_from_wpd_interface_in_either_order() {
+        let parent = serde_json::json!({"DeviceID":r"USB\VID_04E8&PID_6860\TEST","Name":"Samsung Android","PNPClass":"USB"});
+        let child = serde_json::json!({"DeviceID":r"USB\VID_04E8&PID_6860&MI_01\6&1","Name":"Galaxy A20s","PNPClass":"WPD","Parent":r"USB\VID_04E8&PID_6860\TEST"});
+        for rows in [[&parent, &child], [&child, &parent]] {
+            let devices = parse_usb(&serde_json::to_vec(&rows).unwrap()).unwrap();
+            assert_eq!(devices.len(), 1);
+            assert_eq!(devices[0].name, "Galaxy A20s");
+            assert_eq!(devices[0].serial.as_deref(), Some("TEST"));
+        }
     }
 
     #[test]

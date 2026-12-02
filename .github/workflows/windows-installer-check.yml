@@ -1,0 +1,51 @@
+name: Windows installer and device artwork
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release with the setup executable
+        required: true
+      sha256:
+        description: Expected setup SHA-256
+        required: true
+permissions:
+  contents: read
+jobs:
+  installed-webview:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Install release and exercise the packaged WebView2 application
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          SETUP_DIGEST: ${{ inputs.sha256 }}
+          OMNI_WEBVIEW_CDP: http://127.0.0.1:9222
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_TAG -notmatch '^v[0-9][0-9a-z.-]+$') { throw 'Invalid tag' }
+          gh release download $env:RELEASE_TAG -p '*setup-x64.exe' -D package
+          if ($LASTEXITCODE) { throw 'Release download failed' }
+          $exe = (Get-ChildItem package/*.exe).FullName
+          if ((Get-FileHash $exe).Hash -ne $env:SETUP_DIGEST) { throw 'Installer digest mismatch' }
+          if ((Start-Process $exe -ArgumentList '/S' -PassThru -Wait).ExitCode) { throw 'Installation failed' }
+          $root = Join-Path $env:LOCALAPPDATA ('Programs/OmniRecovery-' + $env:RELEASE_TAG.Substring(1))
+          $app = Join-Path $root 'OmniRecovery.exe'
+          $cli = Join-Path $root 'OmniRecovery-cli.exe'
+          & $cli --help
+          if ($LASTEXITCODE) { throw 'CLI failed' }
+          python -m pip install playwright
+          if ($LASTEXITCODE) { throw 'Test dependency unavailable' }
+          $process = Start-Process $app -PassThru
+          try {
+            python desktop/tests/device-art.py
+            if ($LASTEXITCODE) { throw 'Packaged artwork check failed' }
+          } finally { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+          Set-Content (Join-Path $root 'user-file.txt') 'retain'
+          $uninstaller = Join-Path $root 'Uninstall.exe'
+          $result = Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
+          for ($i=0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep -Seconds 1 }
+          if ($result.ExitCode -or (Test-Path $app) -or !(Test-Path (Join-Path $root 'user-file.txt'))) { throw 'Uninstall did not preserve user files or remove app' }
