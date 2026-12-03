@@ -395,6 +395,9 @@ pub fn tsk_recover(
     wait_recovery_helper(&mut command, Duration::from_secs(300), || {
         Ok(fs::metadata(&recovered)?.len() <= limit)
     })?;
+    // Command retains its configured stdout after the child exits. The verifier
+    // opens the file with Windows read-only sharing, so close the writer first.
+    drop(command);
     check_staged_image(&path, &input_sha256)?;
     let file = verify_file(&recovered)?;
     if file.length == 0 || file.length > limit {
