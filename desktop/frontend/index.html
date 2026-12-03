@@ -20,6 +20,7 @@
   <script src="android-media-history.js" defer></script>
   <script src="deleted-recovery.js" defer></script>
   <script src="workspace.js" defer></script>
+  <script src="review-viewers.js" defer></script>
   <script src="portable-files.js" defer></script>
   <script src="toolbox.js" defer></script>
   <script src="composer-directory.js" defer></script>
@@ -220,6 +221,7 @@
           <label>Phone storage<select id="browse-volume"><option value="internal">Internal shared storage</option></select></label><div class="source-pair"><label id="phone-depth-row">Scan depth<select id="phone-depth"><option value="quick">Light · up to four levels</option><option value="deep">Deep · all readable subfolders</option></select></label>
           <label id="phone-date-row" hidden>Recorded deletion time<select id="phone-date"><option value="all">Any time, including unknown</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="unknown">Unknown deletion time</option></select></label></div>
           <label id="hidden-switch"><input type="checkbox" id="show-hidden"> Show hidden files and folders</label>
+          <div class="actions"><label>Recovery scan<select id="review-phone-method"><option value="combined">Present files, trash and caches</option><option value="existing">Present files only</option><option value="remnants">Trash and cache candidates</option></select></label><button type="button" data-action id="review-phone-scan">Scan and review…</button></div>
           <p id="phone-coverage" role="status"></p>
           <fieldset id="phone-cache-recovery" hidden><legend>Recover across this phone’s shared volumes</legend>
             <label>Methods<select id="phone-cache-stop"><option value="all">Try every cache method</option><option value="first">Stop after the first successful source</option></select></label>
@@ -607,7 +609,7 @@
             <option value="sqlite_schema">SQLite table inventory</option>
           </select></label><button data-action id="pick-record-file">Choose export file</button></div>
           <p class="muted" id="record-file-name">Choose the file produced by the selected export profile.</p>
-          <div class="actions"><button class="primary" data-action id="read-records">Read records</button><button class="jump-button" data-jump="transfer">Package exported chat files</button></div>
+          <div class="actions"><button class="primary" data-action id="read-records">Read records</button><button data-action id="inspect-conversation">View conversations…</button><label class="report-loader">Open saved chat report…<input type="file" accept=".json,application/json" id="load-chat-report"></label><button class="jump-button" data-jump="transfer">Package exported chat files</button></div>
         </section>
         <section class="card output-card" id="record-results" hidden>
           <div class="section-top"><h2>Records</h2><div class="actions"><label>Search these records<input type="search" id="record-query" maxlength="256"></label><button data-action id="save-records">Export records as JSON</button></div></div><p class="muted" id="record-summary"></p>
@@ -923,8 +925,8 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
                 <div class="source-pair"><label>Filesystem start sector<input id="deleted-offset" type="text" inputmode="numeric" placeholder="Detect automatically"></label><label>Sector size<select id="deleted-sector"><option value="512">512 bytes</option><option value="4096">4096 bytes</option></select></label></div>
               </details>
             </fieldset>
-            <p class="muted">Choose a destination on a separate drive when prompted. Recovered copies and the report are saved there.</p>
-            <button class="primary" type="submit" id="deleted-run">Choose image and recover…</button>
+            <p class="muted">Choose a working folder on a separate drive for the temporary scan files. Review findings and select the copies to keep.</p>
+            <button class="primary" type="submit" id="deleted-run">Scan and review results…</button>
           </form>
           <div id="deleted-progress-widget" class="job-progress" hidden></div>
           <p id="deleted-status" role="status" aria-live="polite"></p>
@@ -934,6 +936,18 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
           <details id="deleted-volumes" hidden><summary>Partition results</summary><ul></ul></details>
         </dialog>
 
+        <dialog class="connection-dialog inspector-dialog" id="scan-findings" aria-labelledby="scan-findings-title">
+          <header class="section-top"><div><h2 id="scan-findings-title">Scan results</h2><p id="findings-source"></p></div><button id="findings-close">Close</button></header>
+          <div class="actions"><label>Evidence<select id="findings-evidence"></select></label><label>Find file<input type="search" id="findings-search" placeholder="Name or source path"></label><button id="findings-select">Select matching</button><button id="findings-clear">Clear selection</button></div>
+          <p id="findings-count" role="status"></p><div class="inspector-rows"><table><thead><tr><th>Select</th><th>Source file</th><th>Evidence</th><th>Size</th></tr></thead><tbody id="findings-body"></tbody></table></div>
+          <div class="actions"><button id="findings-back">Previous</button><button id="findings-next">Next</button><button class="primary" id="findings-export">Recover selected…</button></div><p id="findings-status" role="status"></p>
+        </dialog>
+        <dialog class="connection-dialog inspector-dialog" id="conversation-dialog" aria-labelledby="conversation-title">
+          <header class="section-top"><div><h2 id="conversation-title">Conversation viewer</h2><p id="conversation-source"></p></div><button id="conversation-close">Close</button></header>
+          <div class="conversation-columns"><aside><label>Find conversation<input type="search" id="conversation-find" placeholder="Contact or username"></label><div id="conversation-list" aria-label="Conversations"></div></aside>
+          <section><h3 id="conversation-name"></h3><label>Find in conversation<input type="search" id="message-find" placeholder="Message, sender or record ID"></label><p id="message-count"></p>
+          <ol id="conversation-messages" class="inspector-rows"></ol><div class="actions"><button id="message-back">Previous messages</button><button id="message-next">Next messages</button></div></section></div>
+        </dialog>
         <dialog class="connection-dialog recovery-dialog" id="terminal-dialog" aria-labelledby="terminal-heading">
           <h2 id="terminal-heading">Device terminal</h2><p id="terminal-device"></p>
           <pre id="terminal-transcript" role="log" aria-label="Device communication log"></pre>

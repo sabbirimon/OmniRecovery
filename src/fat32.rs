@@ -290,6 +290,13 @@ impl FatVolume {
     }
 }
 
+type StagedCandidates = (
+    FatVolume,
+    Vec<DeletedFatFile>,
+    Vec<DeletedFatFile>,
+    Vec<DeletedFatFile>,
+);
+
 // The caller holds a verified, immutable staging copy for the entire batch.
 pub(crate) fn staged_candidates(
     file: &mut File,
@@ -297,12 +304,7 @@ pub(crate) fn staged_candidates(
     offset: u64,
     include_hidden: bool,
     include_existing: bool,
-) -> io::Result<(
-    FatVolume,
-    Vec<DeletedFatFile>,
-    Vec<DeletedFatFile>,
-    Vec<DeletedFatFile>,
-)> {
+) -> io::Result<StagedCandidates> {
     let volume = FatVolume::read(file, volume_end, offset)?;
     let mut hidden = Vec::new();
     let mut existing = Vec::new();

@@ -54,7 +54,7 @@ function showRecoverySource() {
   if (el('deleted-method').value === 'combined') {
     el('deleted-run').textContent = recoveryImage || supplied ? 'Start combined media scan…' : 'Choose image and scan…';
   } else {
-    el('deleted-run').textContent = recoveryImage || supplied ? 'Recover to folder…' : 'Choose image and recover…';
+    el('deleted-run').textContent = recoveryImage || supplied ? 'Scan and review…' : 'Choose image and scan…';
   }
 }
 
@@ -253,15 +253,16 @@ el('deleted-form').addEventListener('submit', event => {
       el('deleted-status').textContent = 'Image selection canceled.';
       return;
     }
-    el('deleted-status').textContent = 'Choose an output folder. Recovery starts after you choose it.';
+    el('deleted-status').textContent = 'Choose a working folder for the scan.';
     const includeHidden = method !== 'carve' && el('deleted-hidden').checked;
     const report = await withJobProgress(el('deleted-progress-widget'),'deleted-recovery-progress',
-      'Waiting for an output folder…', jobId => invoke('run_deleted_recovery', {method, scope, sectorOffset, sectorSize, includeHidden, jobId}));
+      'Choose a working folder for the scan…', jobId => invoke('run_deleted_recovery', {method, scope, sectorOffset, sectorSize, includeHidden, jobId, reviewFirst:true}));
     if (!report) {
       el('deleted-status').textContent = 'Destination selection canceled. The image is still selected.';
       return;
     }
-    showDeletedReport(report);
+    if(report.token){el('deleted-status').textContent='Scan finished.'; openScanFindings(report);}
+    else showDeletedReport(report);
   });
 });
 

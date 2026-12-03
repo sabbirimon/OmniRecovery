@@ -113,7 +113,7 @@ fn rejects_unrelated_database_with_compatible_physical_page_size() -> io::Result
 }
 
 fn sig(bytes: &[u8], big: bool, s: &mut [u32; 2]) {
-    for pair in bytes.chunks_exact(8) {
+    for pair in bytes.as_chunks::<8>().0 {
         let read = |v: &[u8]| {
             let a = v.try_into().unwrap();
             if big {

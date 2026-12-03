@@ -74,7 +74,7 @@ with sync_playwright() as driver:
     assert page.evaluate("calls.filter(c=>c.name==='select_deleted_image').at(-1).args.path") == r'F:\evidence\card.dd'
     args = page.evaluate("calls.filter(c=>c.name==='run_deleted_recovery').at(-1).args")
     assert len(args.pop('jobId')) >= 32
-    assert args == {'method':'filesystem','scope':'media','sectorOffset':4,'sectorSize':4096,'includeHidden':True}
+    assert args == {'method':'filesystem','scope':'media','sectorOffset':4,'sectorSize':4096,'includeHidden':True,'reviewFirst':True}
     q('#deleted-items summary').click()
     expect(q('#deleted-items tbody')).to_contain_text('Existing · dot-prefixed path')
     expect(q('#deleted-items tbody')).to_contain_text('Deleted record')

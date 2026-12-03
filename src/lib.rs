@@ -67,7 +67,7 @@ pub use ai::{
     local_worker_plan,
 };
 pub use android_wifi::{connect_android_wifi, pair_android_wifi};
-pub use artifacts::{ArtifactKind, ArtifactReport, inspect_artifact};
+pub use artifacts::{ArtifactKind, ArtifactReport, inspect_artifact, inspect_conversation_history};
 pub use backup::{
     BackupReport, TransferProtection, backup_files, backup_individual_files, backup_selected_files,
     package_selected_computer_files, package_transfer, restore_files,

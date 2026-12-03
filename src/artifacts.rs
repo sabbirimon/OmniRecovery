@@ -208,6 +208,36 @@ fn sqlite_records(path: &Path, kind: ArtifactKind, limit: usize) -> io::Result<A
             sql = "SELECT _id AS id, timestamp AS time, key_remote_jid AS conversation_id, key_from_me AS outgoing, substr(data,1,4096) AS text FROM main.messages ORDER BY _id LIMIT ?1";
         }
     }
+    // Enrich conversations only from ordinary tables that exist in this snapshot.
+    let has_table = |name: &str| {
+        db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=?1)",[name],|row|row.get::<_,bool>(0)).unwrap_or(false)
+    };
+    let enriched = match kind {
+        ArtifactKind::AndroidSms => Some(
+            "SELECT _id AS id, date AS time, address AS party, thread_id AS conversation_id, type AS direction, substr(body,1,4096) AS text FROM main.sms ORDER BY date,_id LIMIT ?1",
+        ),
+        ArtifactKind::IosSms
+            if has_table("chat_message_join") && has_table("chat") && has_table("handle") =>
+        {
+            Some(
+                "SELECT m.ROWID AS id,m.date AS time,m.handle_id AS party_id,h.id AS party,m.is_from_me AS outgoing,c.ROWID AS conversation_id,coalesce(nullif(c.display_name,''),c.chat_identifier) AS conversation,substr(m.text,1,4096) AS text FROM main.message m LEFT JOIN main.handle h ON h.ROWID=m.handle_id LEFT JOIN main.chat_message_join j ON j.message_id=m.ROWID LEFT JOIN main.chat c ON c.ROWID=j.chat_id ORDER BY m.date,m.ROWID LIMIT ?1",
+            )
+        }
+        ArtifactKind::WhatsappDatabase
+            if table == "message" && has_table("chat") && has_table("jid") =>
+        {
+            Some(
+                "SELECT m._id AS id,m.timestamp AS time,m.chat_row_id AS conversation_id,coalesce(nullif(c.subject,''),j.raw_string) AS conversation,s.raw_string AS sender,m.from_me AS outgoing,substr(m.text_data,1,4096) AS text FROM main.message m LEFT JOIN main.chat c ON c._id=m.chat_row_id LEFT JOIN main.jid j ON j._id=c.jid_row_id LEFT JOIN main.jid s ON s._id=m.sender_jid_row_id ORDER BY m.timestamp,m._id LIMIT ?1",
+            )
+        }
+        _ => None,
+    };
+    if let Some(query) = enriched
+        && has_table(table)
+        && db.prepare(query).is_ok()
+    {
+        sql = query;
+    }
     if !table.is_empty() {
         let ordinary: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=?1 COLLATE NOCASE)",
@@ -333,6 +363,27 @@ pub fn inspect_artifact(
     if !(1..=MAX_ROWS).contains(&limit) {
         return Err(invalid("choose between 1 and 1,000 records"));
     }
+    read_profile(path, kind, limit)
+}
+
+pub fn inspect_conversation_history(path: &Path, kind: ArtifactKind) -> io::Result<ArtifactReport> {
+    if !matches!(
+        kind,
+        ArtifactKind::AndroidSms
+            | ArtifactKind::IosSms
+            | ArtifactKind::WhatsappDatabase
+            | ArtifactKind::WhatsappExport
+            | ArtifactKind::TelegramExport
+            | ArtifactKind::MessengerExport
+            | ArtifactKind::SnapchatExport
+            | ArtifactKind::ChatTranscript
+    ) {
+        return Err(invalid("Choose a supported conversation profile."));
+    }
+    read_profile(path, kind, 20_000)
+}
+
+fn read_profile(path: &Path, kind: ArtifactKind, limit: usize) -> io::Result<ArtifactReport> {
     match kind {
         ArtifactKind::MessengerExport
         | ArtifactKind::SnapchatExport

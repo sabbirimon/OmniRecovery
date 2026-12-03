@@ -29,7 +29,7 @@ function checkRelease(release) {
   if (documents.length !== 1 || ![...scripts.values()].some(js => js.includes("invoke('tool_startup')"))) {
     throw new Error(`Could not identify the linked UI in ${release}`);
   }
-  for (const file of ['composer-directory.js', 'composer.js', 'model-manager.js', 'deleted-recovery.js', 'progress.js', 'phone-backup-media.js', 'phone-copies.js', 'android-media-history.js', 'workspace.js']) {
+  for (const file of ['composer-directory.js', 'composer.js', 'model-manager.js', 'deleted-recovery.js', 'progress.js', 'phone-backup-media.js', 'phone-copies.js', 'android-media-history.js', 'workspace.js', 'review-viewers.js']) {
     const current = fs.readFileSync(path.join(__dirname,'../frontend',file),'utf8');
     if (![...scripts.values()].includes(current)) throw new Error(`Stale or missing embedded ${file} in ${release}`);
   }

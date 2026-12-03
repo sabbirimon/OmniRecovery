@@ -12,6 +12,7 @@ mod phone_copies;
 mod portable_files;
 mod portable_parser;
 mod records;
+mod scan_review;
 mod security;
 mod tool_window;
 mod workflows;
@@ -1206,6 +1207,7 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(startup.clone())
+        .manage(Arc::new(scan_review::Reviews::default()))
         .manage(phone_copies::SearchState::default())
         .manage(model_manager::ModelJobs::default())
         .manage(workflows::MirrorSession::default())
@@ -1227,6 +1229,9 @@ fn main() {
             pick_source,
             workflows::select_deleted_image,
             workflows::run_deleted_recovery,
+            scan_review::scan_phone_for_review,
+            scan_review::save_review_selection,
+            scan_review::close_scan_review,
             scan_phone_backup_media,
             recover_android_media_history,
             recover_android_thumbnail_cache,

@@ -55,7 +55,7 @@ fn compare_source(bytes: &[u8], saved: &ExportInventory) -> io::Result<SourceHas
         return Err(invalid("invalid device hash inventory"));
     }
     let mut source = BTreeMap::new();
-    for entry in parts.chunks_exact(2) {
+    for entry in parts.as_chunks::<2>().0 {
         let hash =
             std::str::from_utf8(entry[0]).map_err(|_| invalid("non-UTF-8 device hash record"))?;
         let path = std::str::from_utf8(entry[1])

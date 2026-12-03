@@ -29,4 +29,5 @@ zeroize = "1"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+dunce = "1"
 prost = "=0.14.6"

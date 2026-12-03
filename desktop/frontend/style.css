@@ -952,3 +952,18 @@ button.primary-workflow[data-action]:hover {border-color:#32887d}
 #phone-preview-content pre { max-height: 55vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #phone-preview-content video, #finding-playback video { max-height: 55vh; max-width: 100%; }
 #phone-preview-content audio, #finding-playback audio { width: min(100%, 32rem); }
+
+.inspector-dialog { width: min(990px,94vw); max-height: 90vh; overflow: auto; }
+.inspector-dialog header p,.inspector-rows td { overflow-wrap: anywhere; }
+.inspector-rows { overflow:auto; max-height:48vh; }
+.conversation-columns { display:grid; grid-template-columns:minmax(145px,1fr) minmax(0,3fr); gap:1rem; }
+#conversation-list { display:grid; gap:.3rem; max-height:53vh; overflow:auto; margin-top:.6rem; }
+#conversation-list button { text-align:left; overflow-wrap:anywhere; }
+#conversation-list [aria-pressed=true] { background:#dceeff; }
+#conversation-messages { list-style:none; padding:0 .5rem; }
+#conversation-messages li { margin:.5rem 0; padding:.6rem .8rem; border-left:3px solid #679fc0; background:#f0f5f9; }
+#conversation-messages .outgoing-message { border-color:#4c967d; background:#edf8f4; }
+#conversation-messages small { display:block; overflow-wrap:anywhere; }
+#conversation-messages p { white-space:pre-wrap; overflow-wrap:anywhere; margin:.35rem 0 0; }
+.report-loader input { max-width:15rem; }
+@media(max-width:650px){.conversation-columns{grid-template-columns:1fr}#conversation-list{max-height:16vh}}

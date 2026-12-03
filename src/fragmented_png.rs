@@ -265,11 +265,12 @@ impl Search<'_> {
         }
         // A sector can also bisect the stored four-byte CRC itself.
         let split = c.crc_at.div_ceil(SECTOR) * SECTOR;
-        if split > c.crc_at && split < c.end {
-            if let Some(resume) = split.checked_add_signed(shift) {
-                self.report.pair()?;
-                self.verify(split, resume, end)?;
-            }
+        if split > c.crc_at
+            && split < c.end
+            && let Some(resume) = split.checked_add_signed(shift)
+        {
+            self.report.pair()?;
+            self.verify(split, resume, end)?;
         }
         Ok(())
     }
@@ -310,32 +311,30 @@ impl Search<'_> {
             if shift == 0 {
                 continue;
             }
-            if failed.is_multiple_of(SECTOR) {
-                if let Some(resume) = failed.checked_add_signed(shift) {
-                    if let Ok(end) = walk(
-                        self.data,
-                        resume,
-                        self.data
-                            .len()
-                            .min(resume + self.report.bounds.max_png_bytes),
-                        self.report,
-                    )? {
-                        self.report.pair()?;
-                        self.verify(failed, resume, end)?;
-                    }
-                }
+            if failed.is_multiple_of(SECTOR)
+                && let Some(resume) = failed.checked_add_signed(shift)
+                && let Ok(end) = walk(
+                    self.data,
+                    resume,
+                    self.data
+                        .len()
+                        .min(resume + self.report.bounds.max_png_bytes),
+                    self.report,
+                )?
+            {
+                self.report.pair()?;
+                self.verify(failed, resume, end)?;
             }
-            if let Some(c) = &damaged {
-                if let Some(next) = c.end.checked_add_signed(shift) {
-                    if let Ok(end) = walk(
-                        self.data,
-                        next,
-                        self.data.len().min(next + self.report.bounds.max_png_bytes),
-                        self.report,
-                    )? {
-                        self.inside_idat(c, &cuts, shift, end)?;
-                    }
-                }
+            if let Some(c) = &damaged
+                && let Some(next) = c.end.checked_add_signed(shift)
+                && let Ok(end) = walk(
+                    self.data,
+                    next,
+                    self.data.len().min(next + self.report.bounds.max_png_bytes),
+                    self.report,
+                )?
+            {
+                self.inside_idat(c, &cuts, shift, end)?;
             }
             if matches!(self.found, Matches::Ambiguous) {
                 break;
@@ -494,7 +493,7 @@ mod tests {
         let mut pixels = Vec::new();
         let mut rng = seed;
         for _ in 0..32 {
-            pixels.push(0);
+            pixels.extend_from_slice(&[0]); // PNG filter byte for this scanline.
             for _ in 0..64 * 3 {
                 rng ^= rng << 13;
                 rng ^= rng >> 17;

@@ -1885,13 +1885,13 @@ function renderChatRecords() {
   row.append(...fields.map(field => text('th', words(field))));
   head.append(row);
   const body = document.createElement('tbody');
-  body.append(...records.map(record => {
+  body.append(...records.slice(0,1000).map(record => {
     const row = document.createElement('tr');
     row.append(...fields.map(field => text('td', record[field] == null ? '' : String(record[field]))));
     return row;
   }));
   el('record-table').replaceChildren(head, body);
-  el('record-summary').textContent = `${number.format(records.length)} shown of ${number.format(report.records.length)} imported records${report.has_more ? ' · import limited to 1,000 records' : ''} · Time format ${report.time_encoding} · Source SHA-256 ${report.source_sha256}`;
+  el('record-summary').textContent = `${number.format(Math.min(records.length,1000))} shown of ${number.format(report.records.length)} imported records${report.has_more ? ' · source contains additional records' : ''} · Time format ${report.time_encoding} · Source SHA-256 ${report.source_sha256}`;
   el('record-results').hidden = false;
 }
 el('record-query').addEventListener('input', renderChatRecords);

@@ -296,6 +296,18 @@ fn check_staged_image(path: &Path, sha256: &str) -> io::Result<()> {
     Ok(())
 }
 
+// Native forensic helpers on Windows may use CRT paths without verbatim prefix support.
+fn helper_path(path: &Path) -> &Path {
+    #[cfg(windows)]
+    {
+        dunce::simplified(path)
+    }
+    #[cfg(not(windows))]
+    {
+        path
+    }
+}
+
 fn tsk_image_args(command: &mut Command, path: &Path, offset: u64, size: u32) {
     command
         .args([
@@ -306,7 +318,7 @@ fn tsk_image_args(command: &mut Command, path: &Path, offset: u64, size: u32) {
             "-o",
             &offset.to_string(),
         ])
-        .arg(path);
+        .arg(helper_path(path));
 }
 
 fn list_deleted(path: &Path, offset: u64, size: u32) -> io::Result<String> {
@@ -536,9 +548,9 @@ fn run_photorec_staged(
         .current_dir(work)
         .env("TERM", "dumb")
         .args(["/d"])
-        .arg(data.join("carved"))
+        .arg(helper_path(&data.join("carved")))
         .arg("/cmd")
-        .arg(path)
+        .arg(helper_path(path))
         .arg(format!(
             "partition_none,options,keep_corrupted_file_no,fileopt,{filter},wholespace,search"
         ))
@@ -860,75 +872,6 @@ pub fn import_fqlite_report(path: &Path, output_parent: &Path) -> io::Result<Acq
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_custom_carving_rules_and_records_builtin_profile() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let config = dir.path().join("custom.conf");
-        fs::write(
-            &config,
-            b"# disabled rules\n../outside y 500 Header Footer\n",
-        )?;
-        assert!(signature_rules(ImageEngine::Scalpel, Some(&config)).is_err());
-        fs::write(&config, b"# no active rules")?;
-        assert!(signature_rules(ImageEngine::Foremost, Some(&config)).is_err());
-        fs::write(&config, SCALPEL_MEDIA_RULES)?;
-        assert_eq!(
-            signature_rules(ImageEngine::Scalpel, None)?,
-            signature_rules(ImageEngine::Scalpel, Some(&config))?
-        );
-        assert!(signature_rules(ImageEngine::BulkExtractor, Some(&config)).is_err());
-        assert_eq!(signature_rules(ImageEngine::Foremost, None)?, None);
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn helper_cannot_publish_output_over_budget_even_if_it_exits_successfully() -> io::Result<()> {
-        let output = tempfile::tempfile()?;
-        let mut command = Command::new("/bin/sh");
-        command
-            .args(["-c", "printf 123456789"])
-            .stdout(Stdio::from(output.try_clone()?));
-        assert!(
-            wait_recovery_helper(&mut command, Duration::from_secs(5), || {
-                Ok(output.metadata()?.len() <= 4)
-            })
-            .is_err()
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn imports_fqlite_case_rows_and_preserves_original_report_bytes() -> io::Result<()> {
-        let directory = tempfile::tempdir()?;
-        let path = directory.path().join("case.jsonld");
-        let fixture = br#"{
-          "@context": "https://example.invalid/context",
-          "@type": "uco-core:Bundle",
-          "uco-core:object": [
-            {"@type": "uco-tool:Tool", "uco-core:name": "FQLite", "uco-tool:toolVersion": "vTest"},
-            {"@type": "uco-observable:File", "@id": "kb:file-source", "uco-observable:fileName": "fixture.sqlite"},
-            {"@type": "uco-observable:CyberItem", "uco-core:tag": "messages", "case-investigation:exhibitNumber": "4096"}
-          ]
-        }"#;
-        fs::write(&path, fixture)?;
-        let report = import_fqlite_report(&path, directory.path())?;
-        let data = report.output.join("data");
-        assert_eq!(fs::read(data.join("fqlite-report.jsonld"))?, fixture);
-        let details: serde_json::Value =
-            serde_json::from_reader(File::open(data.join("omnirecovery-analysis.json"))?)?;
-        assert_eq!(details["reported_rows"], 1);
-        assert_eq!(details["row_preview"][0]["offset"], "4096");
-        fs::write(&path, b"{}")?;
-        assert!(import_fqlite_report(&path, directory.path()).is_err());
-        Ok(())
-    }
-}
-
 /// Run the fixed pslist plugin for the selected OS against a verified RAM image copy.
 pub fn memory_processes(
     image: &Path,
@@ -1024,4 +967,73 @@ pub fn filesystem_bodyfile(
         started,
         "verified_staging_and_hashed_reports",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_custom_carving_rules_and_records_builtin_profile() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config = dir.path().join("custom.conf");
+        fs::write(
+            &config,
+            b"# disabled rules\n../outside y 500 Header Footer\n",
+        )?;
+        assert!(signature_rules(ImageEngine::Scalpel, Some(&config)).is_err());
+        fs::write(&config, b"# no active rules")?;
+        assert!(signature_rules(ImageEngine::Foremost, Some(&config)).is_err());
+        fs::write(&config, SCALPEL_MEDIA_RULES)?;
+        assert_eq!(
+            signature_rules(ImageEngine::Scalpel, None)?,
+            signature_rules(ImageEngine::Scalpel, Some(&config))?
+        );
+        assert!(signature_rules(ImageEngine::BulkExtractor, Some(&config)).is_err());
+        assert_eq!(signature_rules(ImageEngine::Foremost, None)?, None);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn helper_cannot_publish_output_over_budget_even_if_it_exits_successfully() -> io::Result<()> {
+        let output = tempfile::tempfile()?;
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "printf 123456789"])
+            .stdout(Stdio::from(output.try_clone()?));
+        assert!(
+            wait_recovery_helper(&mut command, Duration::from_secs(5), || {
+                Ok(output.metadata()?.len() <= 4)
+            })
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn imports_fqlite_case_rows_and_preserves_original_report_bytes() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("case.jsonld");
+        let fixture = br#"{
+          "@context": "https://example.invalid/context",
+          "@type": "uco-core:Bundle",
+          "uco-core:object": [
+            {"@type": "uco-tool:Tool", "uco-core:name": "FQLite", "uco-tool:toolVersion": "vTest"},
+            {"@type": "uco-observable:File", "@id": "kb:file-source", "uco-observable:fileName": "fixture.sqlite"},
+            {"@type": "uco-observable:CyberItem", "uco-core:tag": "messages", "case-investigation:exhibitNumber": "4096"}
+          ]
+        }"#;
+        fs::write(&path, fixture)?;
+        let report = import_fqlite_report(&path, directory.path())?;
+        let data = report.output.join("data");
+        assert_eq!(fs::read(data.join("fqlite-report.jsonld"))?, fixture);
+        let details: serde_json::Value =
+            serde_json::from_reader(File::open(data.join("omnirecovery-analysis.json"))?)?;
+        assert_eq!(details["reported_rows"], 1);
+        assert_eq!(details["row_preview"][0]["offset"], "4096");
+        fs::write(&path, b"{}")?;
+        assert!(import_fqlite_report(&path, directory.path()).is_err());
+        Ok(())
+    }
 }

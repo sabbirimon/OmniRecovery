@@ -1,4 +1,6 @@
-use super::deleted::{DeletedBatchProgress, DeletedVolume, collect_filesystem, media_group};
+use super::deleted::{
+    AllocatedFiles, DeletedBatchProgress, DeletedVolume, collect_filesystem, media_group,
+};
 use super::{photorec_filter, run_photorec_staged, stage_image_progress, write_analysis};
 use crate::acquisition::{adapter_command, finish, now_ms, stage};
 use crate::source::{invalid, open_image};
@@ -429,8 +431,10 @@ pub fn combined_media_scan_with_progress(
             filter,
             None,
             sector_size,
-            include_hidden,
-            true,
+            AllocatedFiles {
+                hidden: include_hidden,
+                existing: true,
+            },
             &mut progress,
         )
     };

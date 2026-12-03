@@ -518,6 +518,8 @@ pub(super) enum DeletedMethod {
 pub(super) async fn run_deleted_recovery(
     app: AppHandle,
     state: State<'_, Shared>,
+    reviews: State<'_, Arc<scan_review::Reviews>>,
+    review_first: Option<bool>,
     method: DeletedMethod,
     scope: String,
     sector_offset: Option<u64>,
@@ -548,12 +550,15 @@ pub(super) async fn run_deleted_recovery(
                 .ok_or("The partition offset is too large.")
         })
         .transpose()?;
+    let reviews = reviews.inner().clone();
     work(move || {
         let progress = JobProgress { app: &app, event: "deleted-recovery-progress", job: job_id.as_deref() };
-        progress.notify("destination", "Choose a folder for recovered copies", 0, None, "files");
-        let Some(output) = picked(app.dialog().file().set_title("Save recovered files to a different drive").blocking_pick_folder())? else {
+        progress.notify("destination", if review_first.unwrap_or(false) { "Choose a working folder for the scan" } else { "Choose a folder for recovered copies" }, 0, None, "files");
+        let Some(parent) = picked(app.dialog().file().set_title(if review_first==Some(true) {"Choose a working folder for temporary scan data"} else {"Save recovered files to a different drive"}).blocking_pick_folder())? else {
             return Ok(None);
         };
+        let scratch=review_first.unwrap_or(false).then(||tempfile::Builder::new().prefix(".omnirecovery-review-").tempdir_in(&parent)).transpose().map_err(error)?;
+        let output=scratch.as_ref().map_or(parent.as_path(),|d|d.path());
         let summary = match method {
             DeletedMethod::Combined => tracked(&app, "combined_media_scan", || {
                 let report = omnirecovery::combined_media_scan_with_progress(&image, &output, &scope, None, sector_size, include_hidden.unwrap_or(true), |p| {
@@ -582,7 +587,7 @@ pub(super) async fn run_deleted_recovery(
                 let report = omnirecovery::photorec_carve_with_progress(&image, &output, &scope, |phase, message, done, total| progress.notify(phase, message, done, total, "bytes")).map_err(error)?;
                 let candidates = || report.files.files.iter().filter(|(path,_)| path.starts_with("carved.") && !path.ends_with("/report.xml"));
                 let count = candidates().count();
-                let items: Vec<_> = candidates().take(100).map(|(path, file)| json!({
+                let items: Vec<_> = candidates().take(if scratch.is_some(){usize::MAX}else{100}).map(|(path, file)| json!({
                     "saved":format!("data/{path}"), "status":"saved", "bytes":file.length,
                     "sha256":file.sha256, "provenance":"signature_candidate"
                 })).collect();
@@ -590,6 +595,7 @@ pub(super) async fn run_deleted_recovery(
                           "details":{"engine":"PhotoRec","items":items,"manifest":report.output.join("data/omnirecovery-analysis.json")}}))
             })?,
         };
+        if let Some(scratch)=scratch{return scan_review::image_review(&reviews,scratch,&summary,&image).map(Some);}
         Ok(Some(summary))
     }).await
 }
@@ -1173,11 +1179,17 @@ pub(super) async fn connect_wireless_android(address: String) -> Result<(), Stri
 pub(super) async fn inspect_export_records(
     state: State<'_, Shared>,
     kind: omnirecovery::ArtifactKind,
+    conversation: Option<bool>,
 ) -> Result<Value, String> {
     let source = selected(&state, Source::Artifact)?;
     let state = state.inner().clone();
     work(move || {
-        let result = omnirecovery::inspect_artifact(&source, kind, 1000).map_err(error)?;
+        let result = if conversation.unwrap_or(false) {
+            omnirecovery::inspect_conversation_history(&source, kind)
+        } else {
+            omnirecovery::inspect_artifact(&source, kind, 1000)
+        }
+        .map_err(error)?;
         report(
             &state,
             ReportKind::Artifact,

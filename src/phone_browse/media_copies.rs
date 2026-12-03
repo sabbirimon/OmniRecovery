@@ -364,7 +364,7 @@ fn inspect(
         )?;
         let fields: Vec<_> = raw.split(|b| *b == 0).collect();
         let mut seen = BTreeSet::new();
-        for row in fields.chunks_exact(5) {
+        for row in fields.as_chunks::<5>().0 {
             let Ok(path) = std::str::from_utf8(row[0]) else {
                 continue;
             };

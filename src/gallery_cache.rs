@@ -78,7 +78,7 @@ fn parse_index(bytes: &[u8], region: usize, data_len: usize) -> io::Result<Index
     }
     let start = 32 + region * slots * 12;
     let mut offsets = BTreeMap::new();
-    for slot in bytes[start..start + slots * 12].chunks_exact(12) {
+    for slot in bytes[start..start + slots * 12].as_chunks::<12>().0 {
         let at = word(slot, 8) as usize;
         let key = u64::from_le_bytes(slot[..8].try_into().unwrap());
         if at != 0 && offsets.insert(at, key).is_some() {
@@ -137,7 +137,9 @@ fn inspect_record(
     let reference: Option<String> = if prefix.len().is_multiple_of(2) {
         char::decode_utf16(
             prefix
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| u16::from_le_bytes([c[0], c[1]])),
         )
         .collect::<Result<String, _>>()

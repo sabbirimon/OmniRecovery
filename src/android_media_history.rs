@@ -60,7 +60,7 @@ pub fn database_header_summary(bytes: &[u8]) -> io::Result<String> {
 }
 
 fn checksum(bytes: &[u8], little: bool, mut sum: [u32; 2]) -> [u32; 2] {
-    for pair in bytes.chunks_exact(8) {
+    for pair in bytes.as_chunks::<8>().0 {
         let read = |s: &[u8]| {
             let v = s.try_into().expect("four bytes");
             if little {
@@ -146,17 +146,16 @@ fn parse_wal<'a>(
             return Err(invalid("WAL snapshot exceeds the 128 MiB page limit"));
         }
         let data = &f[24..];
-        if n == 1 {
-            if sqlite_page_size(data)? != size
+        if n == 1
+            && (sqlite_page_size(data)? != size
                 || data[20..24] != base[20..24]
                 || [56, 68].iter().any(|&i| {
                     word(data, i) != 0 && word(base, i) != 0 && word(data, i) != word(base, i)
-                })
-            {
-                return Err(invalid(
-                    "WAL database header conflicts with the main database",
-                ));
-            }
+                }))
+        {
+            return Err(invalid(
+                "WAL database header conflicts with the main database",
+            ));
         }
         if base.get((n - 1) * size..n * size) == Some(data) {
             wal.matching_base.insert(n);

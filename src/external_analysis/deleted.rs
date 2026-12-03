@@ -480,17 +480,25 @@ impl Batch<'_> {
     }
 }
 
+pub(super) struct AllocatedFiles {
+    pub hidden: bool,
+    pub existing: bool,
+}
+
 pub(super) fn collect_filesystem(
     path: &Path,
     data: &Path,
     filter: &str,
     volume_offset: Option<u64>,
     sector_size: u32,
-    include_hidden: bool,
-    include_existing: bool,
+    allocated: AllocatedFiles,
     progress: &mut impl FnMut(DeletedBatchProgress),
 ) -> io::Result<(Vec<DeletedBatchItem>, Vec<DeletedVolume>, bool)> {
-    let mut file = open_image(&path)?;
+    let AllocatedFiles {
+        hidden: include_hidden,
+        existing: include_existing,
+    } = allocated;
+    let mut file = open_image(path)?;
     let size = file.metadata()?.len();
     let (candidates, skipped_extended) = volumes(&mut file, size, volume_offset, sector_size)?;
 
@@ -665,8 +673,10 @@ pub fn recover_deleted_batch_with_progress(
         filter,
         volume_offset,
         sector_size,
-        include_hidden,
-        false,
+        AllocatedFiles {
+            hidden: include_hidden,
+            existing: false,
+        },
         &mut progress,
     )?;
     let mut file = open_image(&path)?;

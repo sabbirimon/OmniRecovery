@@ -840,7 +840,7 @@ mod trash_tests {
         );
         apply_deletion_dates(
             &mut report,
-            ".Trash-1000/info/p.png.trashinfo\01790000000\0",
+            ".Trash-1000/info/p.png.trashinfo\x001790000000\0",
         );
         assert_eq!(report.entries[0].deleted_at, Some(1790000000));
         let other = report
