@@ -13,6 +13,8 @@ use crate::{ExportFile, FileCategory, Transport, detect_devices, verify_file};
 
 mod live_gallery;
 pub use live_gallery::recover_live_gallery_cache;
+mod retained;
+pub use retained::{CacheRun, recover_cache_candidates};
 mod media_copies;
 pub use media_copies::find_android_media_copies;
 
@@ -29,6 +31,7 @@ pub enum PhoneCategory {
     Trash,
     Hidden,
     Encrypted,
+    CacheRemnants,
     Thumbnails,
     Files,
 }
@@ -40,7 +43,8 @@ impl PhoneCategory {
             Self::Videos => Some(FileCategory::Video),
             Self::Music => Some(FileCategory::Audio),
             Self::Documents => Some(FileCategory::Document),
-            Self::Thumbnails
+            Self::CacheRemnants
+            | Self::Thumbnails
             | Self::Encrypted
             | Self::Hidden
             | Self::Trash
@@ -177,6 +181,7 @@ fn parse_phone_files(output: &str, category: PhoneCategory) -> LivePhoneFiles {
         let matches = match category {
             PhoneCategory::Trash => trash_candidate(path),
             PhoneCategory::Thumbnails => thumbnail_candidate(path),
+            PhoneCategory::CacheRemnants => retained::method(path).is_some(),
             PhoneCategory::Encrypted => encrypted_name(path),
             PhoneCategory::Hidden => path.split('/').any(|p| p.starts_with('.')),
             PhoneCategory::Downloads => {
@@ -554,6 +559,53 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// Read a regular shared file within a caller-selected memory budget.
+pub fn read_phone_preview_bytes(
+    transport: Transport,
+    id: &str,
+    volume: &str,
+    path: &str,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
+    if !allowed_path(path) || limit == 0 || limit > 32 * 1024 * 1024 {
+        return Err(invalid("Invalid shared file or preview limit."));
+    }
+    let mount = volume_root(volume)?;
+    require_android_phone(transport, id)?;
+    let check = shared_file_check(&mount, path);
+    let script = format!(
+        r#"{check} || exit 1
+n=$(wc -c < "$file") && [ "$n" -le {limit} ] || {{ printf OVERSIZE; exit 0; }}
+head -c {} "$file" || exit 1
+digest=$(sha256sum < "$file") && printf '%s' "${{digest%% *}}" || exit 1"#,
+        limit + 1
+    );
+    let mut bytes = crate::acquisition::run_adapter_bytes(
+        adb_device_command(id)?.args(["-s", id, "exec-out", &script]),
+        Duration::from_secs(60),
+        None,
+        limit as u64 + 64,
+    )?;
+    use sha2::{Digest, Sha256};
+    if bytes == b"OVERSIZE" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("File exceeds the {} MiB read limit.", limit / (1024 * 1024)),
+        ));
+    }
+    let end = bytes
+        .len()
+        .checked_sub(64)
+        .ok_or_else(|| invalid("Incomplete phone file"))?;
+    if end > limit || hex::encode(Sha256::digest(&bytes[..end])).as_bytes() != &bytes[end..] {
+        return Err(invalid(
+            "File changed during the phone read. Refresh and retry.",
+        ));
+    }
+    bytes.truncate(end);
+    Ok(bytes)
+}
+
 /// Read one selected JPEG or PNG from shared storage into a display-sized preview.
 pub fn preview_android_photo(transport: Transport, id: &str, path: &str) -> io::Result<Vec<u8>> {
     preview_volume_photo(transport, id, "internal", path)
@@ -632,12 +684,23 @@ pub fn device_screen_frame_sized(transport: Transport, id: &str, edge: u32) -> i
     )
 }
 
+pub fn phone_image_thumbnail(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    display_image(
+        bytes,
+        1280,
+        "Could not decode the photo within preview limits.",
+    )
+}
+
 fn display_image(bytes: Vec<u8>, max_edge: u32, message: &'static str) -> io::Result<Vec<u8>> {
     use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
     use std::io::Cursor;
     let unsupported = || invalid(message);
     let format = image::guess_format(&bytes).map_err(|_| unsupported())?;
-    if !matches!(format, ImageFormat::Jpeg | ImageFormat::Png) {
+    if !matches!(
+        format,
+        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP | ImageFormat::Bmp
+    ) {
         return Err(unsupported());
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);

@@ -83,21 +83,7 @@ pub(super) async fn save_phone_media_copy(
     index: usize,
 ) -> Result<Option<ExportFile>, String> {
     startup.check_phone(transport, &id)?;
-    let (volume, item) = {
-        let state = state.0.lock().map_err(error)?;
-        let scan = state
-            .1
-            .as_ref()
-            .filter(|s| s.transport == transport && s.id == id && receipt == state.0.to_string())
-            .ok_or("The phone search changed. Search the selected phone again.")?;
-        (
-            scan.volume.clone(),
-            scan.items
-                .get(index)
-                .ok_or("Choose an item from this search.")?
-                .clone(),
-        )
-    };
+    let (volume, item) = search_item(&state, transport, &id, &receipt, index)?;
     work(move || {
         let file = item["path"].as_str().ok_or("Missing phone path.")?;
         let name = file.rsplit('/').next().ok_or("Missing filename.")?;
@@ -120,6 +106,52 @@ pub(super) async fn save_phone_media_copy(
         )
         .map(Some)
         .map_err(error)
+    })
+    .await
+}
+
+fn search_item(
+    state: &SearchState,
+    transport: Transport,
+    id: &str,
+    receipt: &str,
+    index: usize,
+) -> Result<(String, Value), String> {
+    let state = state.0.lock().map_err(error)?;
+    let scan = state
+        .1
+        .as_ref()
+        .filter(|s| s.transport == transport && s.id == id && receipt == state.0.to_string())
+        .ok_or("The phone search changed. Search the selected phone again.")?;
+    Ok((
+        scan.volume.clone(),
+        scan.items
+            .get(index)
+            .ok_or("Choose an item from this search.")?
+            .clone(),
+    ))
+}
+
+#[tauri::command]
+pub(super) async fn preview_phone_media_copy(
+    state: State<'_, SearchState>,
+    startup: State<'_, tool_window::Startup>,
+    transport: Transport,
+    id: String,
+    receipt: String,
+    index: usize,
+) -> Result<Value, String> {
+    startup.check_phone(transport, &id)?;
+    let (volume, item) = search_item(&state, transport, &id, &receipt, index)?;
+    work(move || {
+        super::file_preview::from_phone(
+            transport,
+            &id,
+            &volume,
+            item["path"].as_str().ok_or("Missing phone path")?,
+            item["sha256"].as_str(),
+            item["bytes"].as_u64(),
+        )
     })
     .await
 }

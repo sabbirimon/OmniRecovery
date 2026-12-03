@@ -347,6 +347,22 @@ enum DeviceCommand {
         #[arg(long)]
         folder: Option<String>,
     },
+    /// Inspect accessible Android cache candidates. Supply a destination to validate and save recovered media.
+    RecoverAndroidCaches {
+        id: String,
+        #[arg(long, value_enum, default_value = "android")]
+        transport: Transport,
+        #[arg(long, default_value = "internal")]
+        volume: String,
+        /// Limit discovery to immediate children of a selected shared folder.
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long)]
+        destination: Option<PathBuf>,
+        /// Stop trying sources after the first source yields verified media.
+        #[arg(long)]
+        first_success: bool,
+    },
     /// Recover checksummed Gallery2 previews directly from a selected Android shared-storage region.
     RecoverLiveGalleryCache {
         id: String,
@@ -1139,6 +1155,47 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 None => omnirecovery::browse_android_files(transport, &id, category)?,
             };
             serde_json::to_writer_pretty(&mut output, &report)?;
+        }
+        Command::Device(DeviceCommand::RecoverAndroidCaches {
+            id,
+            transport,
+            volume,
+            folder,
+            destination,
+            first_success,
+        }) => {
+            let listing = omnirecovery::scan_android_volume(
+                transport,
+                &id,
+                omnirecovery::PhoneCategory::CacheRemnants,
+                &volume,
+                folder.as_deref(),
+                false,
+            )?;
+            let stage = destination
+                .as_deref()
+                .map(|d| {
+                    tempfile::Builder::new()
+                        .prefix("android-cache-recovery-")
+                        .tempdir_in(d)
+                })
+                .transpose()?;
+            let mut run = omnirecovery::recover_cache_candidates(
+                transport,
+                &id,
+                &listing,
+                stage.as_ref().map(|t| t.path()),
+                first_success,
+            )?;
+            run.report["device"] = serde_json::json!(id);
+            if let Some(stage) = stage {
+                std::fs::write(
+                    stage.path().join("cache-recovery.json"),
+                    serde_json::to_vec_pretty(&run.report)?,
+                )?;
+                run.report["output"] = serde_json::json!(stage.keep());
+            }
+            serde_json::to_writer_pretty(&mut output, &run.report)?;
         }
         Command::Device(DeviceCommand::RecoverLiveGalleryCache {
             id,

@@ -221,6 +221,11 @@
           <label id="phone-date-row" hidden>Recorded deletion time<select id="phone-date"><option value="all">Any time, including unknown</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="unknown">Unknown deletion time</option></select></label></div>
           <label id="hidden-switch"><input type="checkbox" id="show-hidden"> Show hidden files and folders</label>
           <p id="phone-coverage" role="status"></p>
+          <fieldset id="phone-cache-recovery" hidden><legend>Recover across this phone’s shared volumes</legend>
+            <label>Methods<select id="phone-cache-stop"><option value="all">Try every cache method</option><option value="first">Stop after the first successful source</option></select></label>
+            <button type="button" data-action id="phone-cache-run">Choose destination and recover…</button>
+            <p id="phone-cache-status" role="status"></p>
+          </fieldset>
           <div class="file-manager-location"><nav id="phone-files-location" aria-label="Shared folder path"></nav><p class="muted" id="phone-live-count" aria-live="polite"></p></div>
           <div id="phone-folder-view" aria-label="Folders"></div>
           <p id="phone-empty" class="muted" hidden></p>
@@ -230,8 +235,8 @@
       </section>
 
       <dialog id="photo-dialog" class="connection-dialog photo-dialog" aria-labelledby="photo-preview-name">
-        <h2 id="photo-preview-name">Photo preview</h2>
-        <img id="phone-photo-preview" alt="Selected phone photo">
+        <h2 id="photo-preview-name">File preview</h2>
+        <div id="phone-preview-content"></div><p id="phone-preview-note" role="status"></p>
         <form method="dialog" class="actions"><button>Close</button></form>
       </dialog>
 
@@ -306,7 +311,7 @@
             </section>
             <section class="card preview" aria-label="Finding preview">
               <div class="section-top"><h2>Preview</h2><button class="primary" data-action id="save-finding" disabled hidden>Save recovered file</button></div>
-              <div class="picture"><p id="preview-message">Select a finding to inspect it.</p><img id="finding-image" alt="Verified recovered media" hidden></div>
+              <div class="picture"><p id="preview-message">Select a finding to inspect it.</p><img id="finding-image" alt="Verified recovered media" hidden><span id="finding-playback"></span></div>
               <dl id="finding-detail"></dl>
               <details id="finding-hex-detail" hidden><summary>First 256 bytes</summary><pre id="finding-hex"></pre></details>
             </section>
@@ -747,7 +752,8 @@
           <div class="source-pair" id="agent-connection" hidden><label>Chat completions URL<input id="agent-url" placeholder="http://127.0.0.1:1234/v1/chat/completions"></label><label>API token (optional)<input type="password" autocomplete="off" id="agent-token"></label></div>
           <p id="agent-method"></p><p id="agent-model-note" hidden>The planner orders the available checks. After a local Ollama investigation, the model uses result counts to coordinate approved tools or suggest follow-up checks. The desktop saves the evidence report and model review separately.</p>
           <div id="agent-plan-panel" hidden><button type="button" data-action id="agent-preview">Review checks</button><p id="agent-plan-note" role="status"></p><fieldset id="agent-approved" hidden><legend>Checks to run</legend></fieldset></div>
-          <label class="agent-recover"><input type="checkbox" id="agent-save"> Recover files from deleted records on a disk image, or save accessible files from phone trash</label>
+          <label class="agent-recover"><input type="checkbox" id="agent-save"> Save recovered copies to the selected output folder</label>
+          <label id="cache-strategy-row" hidden>Phone cache recovery<select id="cache-strategy"><option value="all">Try every cache method</option><option value="first">Stop after the first cache source yields verified media</option></select></label>
           <fieldset id="agent-workers" hidden><legend>Allow tools for this run</legend>
             <label><input type="checkbox" id="agent-verify" disabled> Verify recovered copies against their recorded hashes</label>
             <label><input type="checkbox" id="agent-reference"> Look up a public recovery manual online</label>

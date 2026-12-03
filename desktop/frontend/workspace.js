@@ -527,7 +527,7 @@ let lastUsbRefresh = 0;
 
 const livePhoneCategories = [
   ['Photos', 'photos'], ['Videos', 'videos'], ['Music', 'music'],
-  ['Documents', 'documents'], ['Downloads', 'downloads'], ['Trash candidates', 'trash'], ['Hidden files', 'hidden'], ['Encrypted candidates','encrypted'], ['Thumbnail caches','thumbnails'], ['Files', 'files'],
+  ['Documents', 'documents'], ['Downloads', 'downloads'], ['Trash candidates', 'trash'], ['Hidden files', 'hidden'], ['Encrypted candidates','encrypted'], ['Thumbnail caches','thumbnails'], ['Recovery candidates','cache_remnants'], ['Files', 'files'],
 ];
 let currentBrowse = null;
 let browsePage = 0;
@@ -557,7 +557,7 @@ function renderPhoneResults() {
   const query = el('phone-live-query').value.trim().toLowerCase();
   const tree = fileCategory === 'files';
   const prefix = fileFolder ? fileFolder + '/' : '';
-  const showHidden = el('show-hidden').checked || ['trash','hidden','encrypted','thumbnails'].includes(fileCategory);
+  const showHidden = el('show-hidden').checked || ['trash','hidden','encrypted','thumbnails','cache_remnants'].includes(fileCategory);
   const visible = path => showHidden || !path.split('/').some(part => part.startsWith('.'));
   const folders = (currentBrowse.folders || []).filter(path => visible(path) && path.toLowerCase().includes(query));
   const period=el('phone-date').value;
@@ -612,19 +612,14 @@ function renderPhoneResults() {
       const report = await invoke('save_phone_file', {index});
       return report ? `Saved ${size(report.length)} · Verified SHA-256 ${report.sha256}` : '';
     }));
-    if (entry.category === 'photo' && /\.(jpe?g|png)$/i.test(entry.path)) {
-      const preview = text('button', 'Preview');
-      preview.dataset.action = '';
-      preview.setAttribute('aria-label', `Preview ${entry.path}`);
-      preview.addEventListener('click', () => run('Opening photo…', async () => {
-        const image = el('phone-photo-preview');
-        image.src = await invoke('preview_phone_photo', {index});
-        await image.decode();
-        el('photo-preview-name').textContent = entry.path.split('/').pop();
-        el('photo-dialog').showModal();
-      }));
-      actions.append(preview);
-    }
+    const preview = text('button', 'Preview');
+    preview.dataset.action = '';
+    preview.setAttribute('aria-label', 'Preview '+entry.path);
+    preview.onclick = () => run('Reading selected phone file…', async () => {
+      const data = await invoke('preview_phone_file', {index});
+      showPhonePreview(entry.path, data);
+    });
+    actions.append(preview);
     actions.append(save);
     const label = text('td', name);
     if(entry.media_store_id!=null)label.append(text('small',' · MediaStore #'+entry.media_store_id));
@@ -637,7 +632,30 @@ function renderPhoneResults() {
   controls();
 }
 
-el('photo-dialog').addEventListener('close', () => el('phone-photo-preview').removeAttribute('src'));
+function showPhonePreview(path, data) {
+  const content=el('phone-preview-content'), note=el('phone-preview-note');
+  const mediaTags={image:'img',video:'video',audio:'audio'};
+  const view=document.createElement(mediaTags[data.kind] || 'pre');
+  note.textContent=size(data.bytes)+(data.kind==='hex'?' · Binary preview':'')+(data.truncated?' · Showing the beginning of the file':'');
+  el('photo-preview-name').textContent=path.split('/').pop();
+  if(data.kind==='gallery'){
+    const figures=document.createElement('div');
+    for(const url of data.images){const img=document.createElement('img');img.alt='Cached preview';img.src=url;figures.append(img);}
+    note.textContent='Showing '+data.images.length+' of '+data.count+' cached previews.';
+    content.replaceChildren(figures);
+    el('photo-dialog').showModal();
+    return;
+  }
+  if(data.url){
+    if(data.kind==='image') view.alt='Selected image';
+    else {view.controls=true; view.preload='metadata';}
+    view.onerror=()=>{note.textContent='This system could not display the file. You can still save a copy.';};
+    view.src=data.url;
+  }else view.textContent=data.text;
+  content.replaceChildren(view);
+  el('photo-dialog').showModal();
+}
+el('photo-dialog').addEventListener('close', () => clearFilePlayer(el('phone-preview-content')));
 
 function openSharedFolder(path) {
   loadPhoneFiles('files', path);
@@ -661,11 +679,13 @@ function openPhoneFiles(phone, category) {
 
 function loadPhoneFiles(category, folder = '', refreshConnection = false) {
   fileCategory = category;
+  el('phone-cache-recovery').hidden=category!=='cache_remnants';
+  el('phone-cache-status').textContent='';
   run('Reading shared files…', async () => {
     clearPhoneResults();
     el('phone-folder-view').hidden = true;
     el('phone-empty').hidden = true;
-    el('hidden-switch').hidden = ['trash','hidden','encrypted','thumbnails'].includes(category);
+    el('hidden-switch').hidden = ['trash','hidden','encrypted','thumbnails','cache_remnants'].includes(category);
     el('phone-coverage').textContent = category === 'files' ? 'Reading folder…' : 'Scanning shared storage…';
     el('phone-depth-row').hidden=category==='files';
     el('phone-date-row').hidden=category!=='trash';
@@ -718,6 +738,12 @@ for (const [title, category] of [livePhoneCategories.at(-1), ...livePhoneCategor
   button.addEventListener('click', () => loadPhoneFiles(category));
   el('phone-files-categories').append(button);
 }
+el('phone-cache-run').onclick=()=>run('Recovering validated cache media…',async()=>{
+  const phone=fileBrowserConnection?.phone;
+  if(!phone || fileCategory!=='cache_remnants') throw Error('Choose a connected Android phone first.');
+  const result=await invoke('run_investigation',{target:{kind:'android',transport:phone.transport,id:phone.target,first_cache_success:el('phone-cache-stop').value==='first'},model:null,recover:true,approvedChecks:['cache_recovery']});
+  if(result) el('phone-cache-status').textContent=(result.checks.some(c=>c.partial)?'Partial coverage. ':'')+result.verified_copies+(result.verified_copies===1?' verified copy · ':' verified copies · ')+result.output;
+});
 el('phone-date').addEventListener('change',()=>{browsePage=0;renderPhoneResults();});
 el('phone-depth').addEventListener('change',()=>loadPhoneFiles(fileCategory));
 el('browse-volume').addEventListener('change',()=>loadPhoneFiles(fileCategory));
@@ -886,6 +912,7 @@ function renderPhoneDetails(phone) {
   if (phone.transport.startsWith('android')) actions.push(androidHistoryButton(phone));
   if (android) {
     actions.unshift(phoneCopiesButton(phone));
+    actions.push(phoneCategoryButton('cache_remnants','Recover cached media','Preview candidates or run recovery methods',()=>openPhoneFiles(phone,'cache_remnants')));
     actions.push(phoneCategoryButton('trash', 'Browse phone trash', 'Find trashed files on this phone', () => openPhoneFiles(phone, 'trash')));
     actions.push(phoneCategoryButton('hidden', 'Find hidden files', 'Search hidden files and folders', () => openPhoneFiles(phone, 'hidden')));
     actions.push(phoneCategoryButton('files', 'Browse files', 'Open file manager', () => openPhoneFiles(phone, 'files')));
@@ -1091,6 +1118,7 @@ function syncAgent(){
   if(agentTarget!=='image' && !phones.some(p=>phoneKey(p)===agentTarget))agentTarget='';
   picker.replaceChildren(new Option('Choose a source',''),new Option('Disk image · '+(selections.get('image')?.name || 'choose a file'),'image'),...phones.map(p=>new Option(p.name+' · '+p.target.slice(-6),phoneKey(p))));
   picker.value=agentTarget;
+  el('cache-strategy-row').hidden=!agentTarget || agentTarget==='image' || !el('agent-save').checked;
   el('agent-shared-backup').hidden=!phones.some(p=>phoneKey(p)===agentTarget);
   const source = agentSourceIdentity();
   if (source !== displayedAgentSource) {
@@ -1116,7 +1144,7 @@ function syncAgent(){
   else el('agent-model').removeAttribute('list');
   el('agent-model-note').hidden=provider==='standard';
   el('agent-connection').hidden=provider!=='compatible';
-  el('agent-method').textContent=agentTarget==='image'?(el('agent-save').checked?'Recovers all available file types from deleted filesystem records, including documents, databases, video and audio. Also checks supported media signatures. Signature matches alone cannot establish deletion.':'Checks validated signatures and FAT32 deleted entries at offset zero. Enable saving copies to recover deleted files across supported partitions.'):agentTarget?'Checks shared files, hidden entries, trash and encrypted filenames. Choose Back up all shared files to preserve documents, videos and accessible app exports with hashes.':'Select the source to examine.';
+  el('agent-method').textContent=agentTarget==='image'?(el('agent-save').checked?'Recovers all available file types from deleted filesystem records, including documents, databases, video and audio. Also checks supported media signatures. Signature matches alone cannot establish deletion.':'Checks validated signatures and FAT32 deleted entries at offset zero. Enable saving copies to recover deleted files across supported partitions.'):agentTarget?'Checks shared files, hidden entries, trash, Gallery caches, thumbnail stores and LOST.DIR. Choose Back up all shared files to preserve documents, videos and accessible app exports with hashes.':'Select the source to examine.';
 }
 function openAgent(key){agentTarget=key;syncAgent();showView('automation');}
 function indexDetectedPhone(phone) {
@@ -1192,9 +1220,9 @@ el('agent-run').addEventListener('click',()=>run('Running the investigation…',
     ? {workers:{verify_outputs,lookup_reference}} : {};
   resetAgentWorkers();
   const startedSource = agentSourceIdentity();
-  const result=await invoke('run_investigation',{target:phone?{kind:'android',transport:phone.transport,id:phone.target}:{kind:'image'},model,recover:el('agent-save').checked,...(reviewed?{approvedChecks}:{}),...permissions});
+  const result=await invoke('run_investigation',{target:phone?{kind:'android',transport:phone.transport,id:phone.target,...(el('cache-strategy').value==='first'?{first_cache_success:true}:{})}:{kind:'image'},model,recover:el('agent-save').checked,...(reviewed?{approvedChecks}:{}),...permissions});
   if(!result || startedSource !== agentSourceIdentity())return;
-  el('agent-result').textContent=result.checks.map(c=>words(c.check)+' · '+(c.status||c.matches+' matches')+(c.partial?' (partial)':'')).join(' | ')+' · '+result.verified_copies+' verified copies · '+result.output;
+  el('agent-result').textContent=result.checks.map(c=>words(c.check)+' · '+(c.status||c.matches+' matches')+(c.partial?' (partial)':'')).join(' | ')+' · '+result.verified_copies+(result.verified_copies===1?' verified copy · ':' verified copies · ')+result.output;
   if (result.assistant) {
     const review=result.assistant;
     const labels={

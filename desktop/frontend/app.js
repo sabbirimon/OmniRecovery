@@ -121,7 +121,15 @@ function metrics(target, fields) {
   }));
 }
 
+function clearFilePlayer(container) {
+  for (const media of container.querySelectorAll('video,audio')) {
+    media.pause(); media.removeAttribute('src'); media.load();
+  }
+  container.replaceChildren();
+}
+
 function clearPreview() {
+  clearFilePlayer(el('finding-playback'));
   activeFinding = null;
   el('finding-image').hidden = true;
   el('finding-image').removeAttribute('src');
@@ -220,7 +228,15 @@ async function preview(index) {
   const finding = scanReport.findings[index];
   const media = await invoke('preview_media', {repair: false, index});
   activeFinding = index;
-  if (media.url) {
+  if (media.url && /^data:(audio|video)\//.test(media.url)) {
+    const player=document.createElement(media.url.startsWith('data:audio/')?'audio':'video');
+    player.controls=true;
+    player.preload='metadata';
+    player.onerror=()=>{el('preview-message').hidden=false;el('preview-message').textContent='This system could not play the file. Its verified bytes can still be exported.';};
+    el('finding-playback').append(player);
+    el('preview-message').hidden=true;
+    player.src=media.url;
+  } else if (media.url) {
     el('finding-image').src = media.url;
     el('finding-image').hidden = false;
     el('preview-message').hidden = true;

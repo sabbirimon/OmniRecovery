@@ -948,3 +948,7 @@ button.primary-workflow[data-action]:hover {border-color:#32887d}
 #composer-directory-list button { text-align: left; overflow-wrap: anywhere; }
 #composer-directory-count { font-size: .85rem; margin: 6px 0; }
 #composer-directory-more { margin-top: 6px; }
+
+#phone-preview-content pre { max-height: 55vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#phone-preview-content video, #finding-playback video { max-height: 55vh; max-width: 100%; }
+#phone-preview-content audio, #finding-playback audio { width: min(100%, 32rem); }

@@ -20,12 +20,12 @@ const MAX_HASH_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_SIGNATURE_FILES: usize = 160;
 const MAX_COMMAND_BYTES: usize = 24 * 1024;
 
-fn media(path: &str) -> bool {
+pub(super) fn media(path: &str) -> bool {
     path.rsplit_once('.')
         .is_some_and(|(_, ext)| !media_group(&ext.to_ascii_lowercase()).is_empty())
 }
 
-fn source(path: &str) -> &'static str {
+pub(super) fn source(path: &str) -> &'static str {
     if trash_candidate(path) {
         return "trash";
     }
@@ -126,7 +126,7 @@ struct Hit {
     signature_match: Option<&'static str>,
 }
 
-fn allowed_scope(scope: &str) -> bool {
+pub(super) fn allowed_scope(scope: &str) -> bool {
     if !allowed_path(scope) {
         return false;
     }
@@ -145,7 +145,7 @@ fn allowed_scope(scope: &str) -> bool {
     }
 }
 
-fn opaque_cache_object(path: &str) -> bool {
+pub(super) fn opaque_cache_object(path: &str) -> bool {
     if !matches!(source(path), "app_cache" | "thumbnail_cache") {
         return false;
     }

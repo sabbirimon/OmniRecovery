@@ -44,6 +44,21 @@ fn sqlite_page_size(db: &[u8]) -> io::Result<usize> {
     Ok(size)
 }
 
+/// Read header declarations from the selected database snapshot without opening it for SQL.
+pub fn database_header_summary(bytes: &[u8]) -> io::Result<String> {
+    let size = sqlite_page_size(bytes)?;
+    if !bytes.len().is_multiple_of(size) {
+        return Err(invalid("Incomplete database page"));
+    }
+    Ok(format!(
+        "SQLite database\nPage size: {size} bytes\nPages in this file: {}\nFirst freelist trunk page (header): {}\nFreelist pages (header): {}\nUser version: {}",
+        bytes.len() / size,
+        word(bytes, 32),
+        word(bytes, 36),
+        word(bytes, 60)
+    ))
+}
+
 fn checksum(bytes: &[u8], little: bool, mut sum: [u32; 2]) -> [u32; 2] {
     for pair in bytes.chunks_exact(8) {
         let read = |s: &[u8]| {

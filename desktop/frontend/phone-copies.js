@@ -76,7 +76,18 @@ function showCopyResults(report) {
       } catch (err) { el('phone-copies-status').textContent = err?.message || String(err); }
       finally { setCopyBusy(false); }
     };
-    output.append(button);
+    const preview=text('button','Preview');
+    preview.type='button';
+    preview.onclick=async()=>{
+      if(copyInProgress) return;
+      setCopyBusy(true);
+      try {
+        const data=await invoke('preview_phone_media_copy',{transport:copyPhone.transport,id:copyPhone.target,receipt:report.receipt,index});
+        showPhonePreview(item.path,data);
+      } catch(err){el('phone-copies-status').textContent=err?.message || String(err);}
+      finally{setCopyBusy(false);}
+    };
+    output.append(preview,button);
     row.append(file,evidence,output);
     return row;
   }));

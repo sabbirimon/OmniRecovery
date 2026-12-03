@@ -13,7 +13,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-fn permitted(path: &str) -> bool {
+pub(super) fn permitted(path: &str) -> bool {
     if !allowed_path(path) || path.contains('\\') {
         return false;
     }

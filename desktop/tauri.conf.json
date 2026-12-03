@@ -11,7 +11,7 @@
     ],
     "security": {
       "capabilities": [{ "identifier": "desktop-file-drop", "windows": ["main"], "permissions": ["core:event:allow-listen","core:event:allow-unlisten","core:window:allow-set-title","core:window:allow-set-fullscreen","core:window:allow-is-fullscreen"] }],
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; media-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": {

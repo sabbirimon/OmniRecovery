@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 mod android_case;
-mod cache_objects;
+pub(crate) mod cache_objects;
 
 const MAX_MEDIA: usize = 25_000;
 const MAX_APPLE_ROWS: usize = 1_000_000;

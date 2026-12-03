@@ -146,6 +146,7 @@ fn phone_start(
             "hidden" => "hidden",
             "encrypted" => "encrypted",
             "thumbnails" => "thumbnails",
+            "cache_remnants" => "cache_remnants",
             _ => return Err("Unknown phone file category."),
         });
         target.view = "phone-files";

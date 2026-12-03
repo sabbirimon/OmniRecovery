@@ -3,6 +3,7 @@
 mod analysis_suite;
 mod destination;
 mod devices;
+mod file_preview;
 mod investigation;
 mod issue_report;
 mod model_manager;
@@ -1021,7 +1022,15 @@ async fn preview_media(
     let media = Media::select(&state, repair, index)?;
     work(move || {
         let bytes = media.read()?;
-        let mime = media.media_type().and_then(MediaType::photo_mime);
+        let mime = media
+            .media_type()
+            .and_then(|kind| match kind {
+                MediaType::Mp4 => Some("video/mp4"),
+                MediaType::Mov => Some("video/quicktime"),
+                MediaType::Wav => Some("audio/wav"),
+                photo => photo.photo_mime(),
+            })
+            .filter(|_| bytes.len() <= 32 * 1024 * 1024);
         Ok(MediaPreview {
             url: mime.map(|mime| format!("data:{mime};base64,{}", STANDARD.encode(&bytes))),
             hex: hex_rows(0, &bytes[..bytes.len().min(256)]),
@@ -1234,6 +1243,8 @@ fn main() {
             browse_phone,
             save_phone_file,
             preview_phone_photo,
+            file_preview::preview_phone_file,
+            phone_copies::preview_phone_media_copy,
             read_screen_frame,
             preview_media,
             inspect_bytes,

@@ -109,10 +109,11 @@ pub use fat32::{
 pub use media::MediaType;
 pub use partitions::{Partition, PartitionMap};
 pub use phone_browse::{
-    LivePhoneFile, LivePhoneFiles, PhoneCategory, android_shared_volumes, browse_android_directory,
-    browse_android_files, browse_android_volume, device_screen_frame, device_screen_frame_sized,
-    export_android_file, export_verified_volume_file, export_volume_file,
-    find_android_media_copies, preview_android_photo, preview_volume_photo,
+    CacheRun, LivePhoneFile, LivePhoneFiles, PhoneCategory, android_shared_volumes,
+    browse_android_directory, browse_android_files, browse_android_volume, device_screen_frame,
+    device_screen_frame_sized, export_android_file, export_verified_volume_file,
+    export_volume_file, find_android_media_copies, phone_image_thumbnail, preview_android_photo,
+    preview_volume_photo, read_phone_preview_bytes, recover_cache_candidates,
     recover_live_gallery_cache, scan_android_categories, scan_android_volume,
 };
 pub use phone_transfer::{

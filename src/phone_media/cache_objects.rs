@@ -24,7 +24,7 @@ pub(super) fn candidate(path: &Path) -> bool {
         })
 }
 
-pub(super) fn validate(file: &mut fs::File, length: u64) -> io::Result<Option<&'static str>> {
+pub(crate) fn validate(file: &mut fs::File, length: u64) -> io::Result<Option<&'static str>> {
     if !(12..=128 * 1024 * 1024).contains(&length) {
         return Ok(None);
     }

@@ -51,7 +51,14 @@ if a[2]=='pull':
 else:
     assert a[2]=='exec-out' and len(a)==4
     script=a[3].replace('/sdcard',str(root))
-    assert 'find ' not in script and 'content ' not in script
+    if 'find ' in script:
+        assert os.environ.get('OMNI_CACHE_LIST_QA')
+        folder=root/'Pictures'/'QA'/'cache'
+        for p in sorted(folder.iterdir()):
+            sys.stdout.buffer.write(b'F./'+str(p.relative_to(root)).encode()+b'\x00')
+        sys.stdout.buffer.write(b'\x00OK\x00')
+        sys.exit(0)
+    assert 'content ' not in script
     if not shutil.which('sha256sum'):
         script=script.replace('sha256sum', 'shasum -a 256')
     sys.exit(subprocess.run(['/bin/sh','-c',script]).returncode)
@@ -125,5 +132,61 @@ else:
         assert!(!run(invalid, false)?.status.success());
     }
     assert_eq!(fs::read_dir(&output)?.count(), 2);
+    let cache = phone.join("Pictures/QA/cache");
+    fs::create_dir_all(&cache)?;
+    fs::write(cache.join("imgcache.0"), b"damaged region")?;
+    let mut slot = vec![1];
+    slot.extend(1u64.to_be_bytes());
+    slot.extend((PNG.len() as u32).to_be_bytes());
+    slot.extend(PNG);
+    fs::write(cache.join(".thumbdata3-123"), slot)?;
+    let wav = include_bytes!("../desktop/assets/demo.wav");
+    for name in ["retained", "duplicate"] {
+        fs::write(cache.join(name), wav)?;
+    }
+    fs::write(cache.join("broken"), b"bad")?;
+    for (mode, expected) in [("inventory", 0), ("first", 1), ("all", 2)] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_omnirecovery"));
+        cmd.env("PATH", &paths)
+            .env("OMNI_CACHE_LIST_QA", "1")
+            .env("OMNI_GALLERY_FIXTURE", &phone)
+            .env("OMNIRECOVERY_ADB_PORT", "48530")
+            .args([
+                "recover-android-caches",
+                "QA-PHONE",
+                "--folder",
+                "Pictures/QA/cache",
+            ]);
+        if mode != "inventory" {
+            cmd.arg("--destination").arg(&output);
+        }
+        if mode == "first" {
+            cmd.arg("--first-success");
+        }
+        let result = cmd.output()?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report: Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(report["saved"], expected, "{report}");
+        if mode == "inventory" {
+            assert!(report["output"].is_null());
+            continue;
+        }
+        assert_eq!(report["partial"], true);
+        assert_eq!(
+            report["methods"][2]["attempted"],
+            if mode == "first" { 0 } else { 3 }
+        );
+        if mode == "all" {
+            let file = format!("{:x}.wav", Sha256::digest(wav));
+            assert_eq!(
+                fs::read(Path::new(report["output"].as_str().unwrap()).join(file))?,
+                wav
+            );
+        }
+    }
     Ok(())
 }

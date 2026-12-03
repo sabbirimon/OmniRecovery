@@ -33,6 +33,7 @@ const iconPaths = {
   files: 'M3 6h6l2 2h10v12H3z',
   hidden: 'M3 3l18 18 M9.6 5.8a12 12 0 0 1 2.4-.3c5.5 0 9 6.5 9 6.5a19 19 0 0 1-3 3.8 M6.1 6.9C4.2 8.4 3 10.2 2 12c2.1 3.5 5.4 6.5 10 6.5a12 12 0 0 0 4.3-.9 M9.5 9.5a3.5 3.5 0 0 0 5 5',
   encrypted: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
+  cache_remnants: 'M4 4h16v16H4z M4 15l5-5 4 4 2-2 5 5',
   thumbnails: 'M7 3h14v13H7z M3 7v13h14 M7 13l4-4 3 3 2-2 5 5',
   archive: 'M3 4h18v5H3z M5 9v12h14V9 M9 13h6',
   contacts: 'M5 3h15v18H5z M3 7h3 M3 12h3 M3 17h3 M10 9a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M9 17q3-6 7 0',

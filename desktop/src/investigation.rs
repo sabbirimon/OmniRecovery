@@ -9,6 +9,8 @@ pub(super) enum Target {
     Android {
         transport: omnirecovery::Transport,
         id: String,
+        #[serde(default)]
+        first_cache_success: bool,
     },
 }
 
@@ -74,6 +76,7 @@ fn investigation_steps(image: bool, recover: bool) -> &'static [&'static str] {
             "hidden_files",
             "shared_trash",
             "encrypted_names",
+            "cache_recovery",
         ]
     }
 }
@@ -144,7 +147,7 @@ pub(super) async fn run_investigation(
 ) -> Result<Value, String> {
     let image = match &target {
         Target::Image => Some(selected(&state, Source::Image)?),
-        Target::Android { transport, id } => {
+        Target::Android { transport, id, .. } => {
             startup.check_phone(*transport, id)?;
             if !matches!(
                 transport,
@@ -343,10 +346,11 @@ fn execute_inner(
         .prefix("OmniRecovery-investigation-")
         .tempdir_in(&folder)
         .map_err(error)?;
-    let phone_scans = if let Target::Android { transport, id } = target {
+    let phone_scans = if let Target::Android { transport, id, .. } = target {
         let categories = plan
             .iter()
             .map(|step| match step.as_str() {
+                "cache_recovery" => Ok(omnirecovery::PhoneCategory::CacheRemnants),
                 "shared_files" => Ok(omnirecovery::PhoneCategory::Files),
                 "hidden_files" => Ok(omnirecovery::PhoneCategory::Hidden),
                 "shared_trash" => Ok(omnirecovery::PhoneCategory::Trash),
@@ -444,7 +448,64 @@ fn execute_inner(
                 }
             }
             (
-                Target::Android { transport, id },
+                Target::Android {
+                    transport,
+                    id,
+                    first_cache_success,
+                },
+                "cache_recovery",
+            ) => {
+                let mut volumes = Vec::new();
+                let mut hits = 0;
+                let mut available = false;
+                let mut partial = false;
+                let mut cache_saved = 0;
+                for (i, (volume, reports)) in phone_scans.iter().enumerate() {
+                    let listing = match reports.as_ref().and_then(|r| r[step_index].as_ref()) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            partial = true;
+                            volumes.push(json!({"volume":volume,"error":e.to_string()}));
+                            continue;
+                        }
+                    };
+                    let name = format!("cache-volume-{i}");
+                    let dest = stage.path().join(&name);
+                    let save_here = recover && !(*first_cache_success && cache_saved > 0);
+                    if save_here {
+                        fs::create_dir(&dest).map_err(error)?;
+                    }
+                    let mut outcome = omnirecovery::recover_cache_candidates(
+                        *transport,
+                        id,
+                        listing,
+                        save_here.then_some(dest.as_path()),
+                        *first_cache_success,
+                    )
+                    .map_err(error)?;
+                    available = true;
+                    if save_here {
+                        outcome.report["output_folder"] = json!(name);
+                    }
+                    hits += listing.entries.len();
+                    partial |= outcome.report["partial"] == true;
+                    cache_saved += outcome.saved;
+                    if let Some(list) = receipts.as_deref_mut() {
+                        list.extend(outcome.files.into_iter().map(|(p, h)| Receipt::File(p, h)));
+                        list.extend(
+                            outcome
+                                .captures
+                                .into_iter()
+                                .map(|(p, n)| Receipt::Capture(p, n)),
+                        );
+                    }
+                    volumes.push(outcome.report);
+                }
+                saved += cache_saved;
+                json!({"matches":available.then_some(hits),"saved":cache_saved,"status":(!available).then_some("unavailable"),"partial":partial||!available,"volumes":volumes})
+            }
+            (
+                Target::Android { transport, id, .. },
                 "shared_files" | "hidden_files" | "shared_trash" | "encrypted_names",
             ) => {
                 let mut results = vec![];
@@ -710,6 +771,7 @@ fixture['deleted_volume'](root/'deleted.dd',original)"#;
         let target = Target::Android {
             transport: omnirecovery::Transport::Android,
             id: std::env::var("OMNIRECOVERY_QA_PHONE").unwrap(),
+            first_cache_success: false,
         };
         let report = run_approved(
             &target,
@@ -740,7 +802,7 @@ fixture['deleted_volume'](root/'deleted.dd',original)"#;
         let folder = Path::new(report["output"].as_str().unwrap());
         assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
         eprintln!(
-            "All four phone checks returned measurements. Incomplete checks: {}. Saved copies: 0.",
+            "All configured phone checks returned measurements. Incomplete checks: {}. Saved copies: 0.",
             review["counts"]["incomplete_checks"]
         );
     }
@@ -854,6 +916,7 @@ fn batch_device(
             &Target::Android {
                 transport: phone.transport,
                 id: phone.id.clone(),
+                first_cache_success: false,
             },
             None,
             &folder,
