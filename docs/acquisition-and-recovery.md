@@ -149,3 +149,9 @@ The commands preserve the existing source and refuse an existing output path. An
 Click a Toolbox card to open a dedicated desktop window. Scan, repair, record review, acquisition and other tools keep their current sources and results in their own processes. Saved activity and before/after captures remain available across windows.
 
 Open **Chats & records** for a local preview of exported WhatsApp messages or a supported SMS, call or contact database. Use **Phone clone** to package exported chat files and attachments for the Android companion's file restore. Native WhatsApp database merge and app-state restore remain separate work.
+
+### Raw memory or storage ranges
+
+With Python 3.8 or later, run `python3 extract-evidence-range.py phone.raw output-folder --offset 0x1000 --length 4096` against an already acquired raw phone storage, memory dump, or disk image. The output directory must exist. The utility streams the source read-only, verifies the exported bytes by readback, and saves the source hash, range hash, offset and length in a manifest. Offsets refer to the bytes in the input file. Use a raw acquisition for physical offsets.
+
+The Android shared-storage scan can identify surviving copies. In the controlled Sharp R7 test, the generated JPEG, voice-memo WAV, and H.264 clip each matched once before a permanent unlink and zero times afterward. The ADB shell could not read the userdata block device. [Test results](recovery-acceptance-r10-r7.json)

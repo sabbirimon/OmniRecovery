@@ -1,0 +1,43 @@
+{
+  "time_utc": "2026-12-03T07:10:27.982945+00:00",
+  "model": "A202SH",
+  "android": "14",
+  "encryption_type": "file",
+  "adb_uid": "2000",
+  "userdata_interface": "unavailable",
+  "method": "Permanent unlink of newly generated files via adb shell rm; default internal shared storage searched by exact SHA-256 and size. No trash operation.",
+  "files": [
+    {
+      "type": "qa-photo.jpg",
+      "bytes": 4962,
+      "sha256": "8bf3628114034ef19d6ea482a1658644c1bcea5de3697701fde76fabae9eb41b",
+      "before_exact": 1,
+      "after_exact": 0,
+      "after_partial": false,
+      "limitation_count": 0
+    },
+    {
+      "type": "qa-voice-memo.wav",
+      "bytes": 16044,
+      "sha256": "b702f906d4d4e2ef8cf8f258287f86d6a79a959818ed5f5fd47a0702c6b6648a",
+      "before_exact": 1,
+      "after_exact": 0,
+      "after_partial": false,
+      "limitation_count": 0
+    },
+    {
+      "type": "qa-short-clip.mp4",
+      "bytes": 2718,
+      "sha256": "e2ab53b95fde9587c5b6cc4dbccb1860a48bac6b02d73551b8dea998472dcbdd",
+      "before_exact": 1,
+      "after_exact": 0,
+      "after_partial": false,
+      "limitation_count": 0
+    }
+  ],
+  "video_fixture": {
+    "codec_name": "h264",
+    "duration": "0.600000"
+  },
+  "temporary_directory_removed": true
+}
