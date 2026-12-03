@@ -163,6 +163,14 @@ class MainActivity : Activity() {
         createBackup = action("Save encrypted backup", true) { chooseBackupOutput() }
         backupCard.addView(createBackup, row(top = 10))
         body.addView(backupCard, row(top = 12))
+        body.addView(action("Check for updates on GitHub", false) {
+            val releases = Uri.parse("https://github.com/sabbirimon/OmniRecovery/releases")
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, releases))
+            } catch (_: android.content.ActivityNotFoundException) {
+                status.text = releases.toString()
+            }
+        }, row(top = 12))
         body.addView(Button(this).apply {
             text = "Report an issue on GitHub"
             setOnClickListener {

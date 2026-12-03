@@ -61,6 +61,7 @@ struct FileInspectorView: View {
                     }
                 }
                 Section("Support") {
+                    Link("Check for updates on GitHub", destination: URL(string: "https://github.com/sabbirimon/OmniRecovery/releases")!)
                     Link("Report an issue on GitHub", destination: URL(string: "https://github.com/sabbirimon/OmniRecovery/issues/new")!)
                 }
                 if let failure { Section("Unable to read file") { Text(failure) } }

@@ -10,8 +10,8 @@ android {
         applicationId = "local.omnirecovery.phone"
         minSdk = 26
         targetSdk = 36
-        versionCode = 31707
-        versionName = "0.3.17-r7"
+        versionCode = 31712
+        versionName = "0.3.17-r12"
     }
 }
 
