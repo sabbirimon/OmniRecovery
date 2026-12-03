@@ -1,0 +1,61 @@
+{
+  "time_utc": "2026-12-03T07:14:54.507131+00:00",
+  "model": "SM-A207F",
+  "android": "11",
+  "encryption_type": "file",
+  "adb_uid": "2000",
+  "userdata_interface": "unavailable",
+  "method": "Permanent unlink of newly generated files via adb shell rm; default internal shared storage searched by exact SHA-256 and size. No trash operation.",
+  "files": [
+    {
+      "type": "qa-photo.jpg",
+      "bytes": 4962,
+      "sha256": "a31e0e888765be54224e9d829fd58036b9bc7474dff176d311f979d56b70c1a0",
+      "before_exact": 1,
+      "after_exact": 0,
+      "after_partial": false,
+      "limitation_count": 0
+    },
+    {
+      "type": "qa-voice-memo.wav",
+      "bytes": 16044,
+      "sha256": "196f4a334de0489e35990fa5157c81cc4d277bcd98d729a4363c1aa05cc1de2f",
+      "before_exact": 1,
+      "after_exact": 0,
+      "after_partial": false,
+      "limitation_count": 0
+    },
+    {
+      "type": "qa-short-clip.mp4",
+      "bytes": 2718,
+      "sha256": "3f59f71ebb693bfa530e1aac50482dab6dd627dc1ebe0d9e0697600863e1a378",
+      "before_exact": 1,
+      "after_exact": 0,
+      "after_partial": false,
+      "limitation_count": 0
+    },
+    {
+      "type": "qa-chat.txt",
+      "bytes": 101,
+      "sha256": "1bb6d2b28b02199df3784ff13a4134c9121e5b9d83452576ded7bbe19745728f",
+      "before_exact": 1,
+      "after_exact": 0,
+      "after_partial": false,
+      "limitation_count": 0
+    },
+    {
+      "type": "qa-document.pdf",
+      "bytes": 160,
+      "sha256": "477424707fd80a05840d1611019b6525826539abd7d9ecd273403d28d2edd496",
+      "before_exact": 1,
+      "after_exact": 0,
+      "after_partial": false,
+      "limitation_count": 0
+    }
+  ],
+  "video_fixture": {
+    "codec_name": "h264",
+    "duration": "0.600000"
+  },
+  "temporary_directory_removed": true
+}

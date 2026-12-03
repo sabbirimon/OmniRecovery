@@ -1,0 +1,40 @@
+{
+  "phone": "Sharp A202SH, Android 14",
+  "scope": "Disposable exported conversation text; no real chats used.",
+  "phone_unlink": {
+    "source_sha256": "71173434cd53fd202074f6c5d27ff7082a84610c64a324dbe9200c6d5d84f0d5",
+    "before_readback_verified": true,
+    "before_exact_search_matches": 1,
+    "after_exact_search_matches": 0,
+    "search_partial": false
+  },
+  "image_test": {
+    "source": "Synthetic FAT32 storage image, independent of phone internal storage",
+    "method": "Deleted four directory records and released their clusters. No backup file was supplied to recovery.",
+    "files": {
+      "HISTORY.TXT": {
+        "sha256": "71173434cd53fd202074f6c5d27ff7082a84610c64a324dbe9200c6d5d84f0d5",
+        "bytes": 116,
+        "identical": true,
+        "verified_chat_records": 2
+      },
+      "VOICE.WAV": {
+        "sha256": "2a157231e8dccf321f569fb0613730d7b73cf8bb379da25dd149091eed97bc36",
+        "bytes": 8044,
+        "identical": true
+      },
+      "CLIP.MP4": {
+        "sha256": "f4f595f3ed7efb7fc89c85ef9cd555b5ea29500a4f4739c27f533601c0cef495",
+        "bytes": 2678,
+        "identical": true
+      },
+      "PHOTO.JPG": {
+        "sha256": "a89953424db4f0f66ca120b2a0620cdb2ba726c5ec03ec661220b15e4e97966a",
+        "bytes": 4926,
+        "identical": true
+      }
+    },
+    "source_sha256": "b1ab7253416e286ff9faaf73a5782b04192407d40222b20d4f314fb32b548d9d",
+    "source_unchanged": true
+  }
+}
