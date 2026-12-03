@@ -33,6 +33,7 @@ window.__TAURI__ = {core:{invoke:async (name,args)=>{
   if(name==='read_screen_frame')return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO64k/kAAAAASUVORK5CYII=';
   if(name==='inspect_export_records')return {records:[{id:1,url:'example.invalid',visit_count:2}],time_encoding:'unix_microseconds',source_sha256:'b'.repeat(64)};
   if(name==='search_evidence')return {source:'training-image.dd', query:args.query,encoding:'UTF-8',bytes_examined:32,matches:2,offsets:[2,14],source_sha256:'a'.repeat(64)};
+  if(name==='capture_usb_device' && args.forensic)return {output:'/fixture/phone-clone',files:2,bytes:64,elapsed_ms:3000,bytes_per_second:21,inventory_sha256:'f'.repeat(64),scope:'shared storage',clone_coverage:{status:'partial',transport:'adb_usb',excluded:['Private app storage'],issues:['Live source changed.'],source_hashes:{matched:1,mismatched:1,source_only:0,saved_only:0,unreadable:0}}};
   if(name==='capture_usb_device')return {output:'training-capture',files:1,bytes:32};
   if(name==='select_recent_capture')return {slot:'ios_export',selection:{name:'training-capture',bytes:null}};
   if(name==='list_fat_candidates')return {source_sha256:'a'.repeat(64),interpretation:'Assumed contiguous',candidates:[{observed_short_name:'_EST.TXT',length:4,directory_entry_offset:42}]};

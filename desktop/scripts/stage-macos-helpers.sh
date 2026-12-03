@@ -47,3 +47,7 @@ for binary in "$device/adb" "$device/scrcpy"; do
 done
 "$scripts/package-macos-carvers.sh" "$scratch/carvers.zip" "$sources"
 unzip -q "$scratch/carvers.zip" -d "$resources"
+
+"$scripts/stage-macos-tsk.sh" "$resources" "${OMNIRECOVERY_MACOS_TSK_SOURCE:-}"
+
+"$scripts/stage-macos-photorec.sh" "$resources" "${OMNIRECOVERY_MACOS_PHOTOREC_SOURCE:-}"

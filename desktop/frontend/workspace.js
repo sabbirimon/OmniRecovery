@@ -46,13 +46,13 @@ let storagePhoneDetails = null;
 let servicePhones = [];
 
 const preferenceKey = 'omnirecovery-workspace-settings-v1';
-const defaultPreferences = {separate:true, compact:false, refresh:true, interval:5, scope:'shared', usbQuality:'balanced', wifiQuality:'low_bandwidth'};
+const defaultPreferences = {separate:false, compact:false, refresh:true, interval:5, scope:'shared', usbQuality:'balanced', wifiQuality:'low_bandwidth'};
 const qualityValues = ['low_bandwidth','balanced','high_quality'];
 function readPreferences() {
   try {
     const value = JSON.parse(localStorage.getItem(preferenceKey)) || {};
     return {
-      separate: typeof value.separate === 'boolean' ? value.separate : true,
+      separate: value.separate === true,
       compact: value.compact === true,
       refresh: typeof value.refresh === 'boolean' ? value.refresh : true,
       interval: [5,10,20].includes(value.interval) ? value.interval : 5,
@@ -125,7 +125,7 @@ window.syncWorkspaceControls = () => {
   el('save-doctor').disabled ||= !doctorReady;
   el('save-firmware-plan').disabled ||= !selections.has('firmware');
   el('service-read-specs').disabled ||= !el('service-android-device').value;
-  for (const id of ['service-capture','service-browse','service-trash','service-agent','service-terminal']) {
+  for (const id of ['service-capture','service-browse','service-trash','service-deleted','service-agent','service-terminal']) {
     el(id).disabled ||= !el('service-android-device').value;
   }
   el('service-group-scan').disabled ||= !servicePhones.length;
@@ -143,6 +143,7 @@ window.syncWorkspaceControls = () => {
     (el('acquisition-scope').value === 'selected_folders' && !el('capture-folder-options').querySelector('input:checked') &&
       el('acquisition-transport').value.startsWith('android'));
   el('capture-folders').disabled = busy;
+  el('forensic-phone-clone').disabled = busy || !el('acquisition-device').value;
   el('start-mirror').disabled ||= mirrorLive || !el('mirror-device').value;
   el('stop-mirror').disabled ||= !mirrorLive;
   for (const id of ['mirror-transport', 'mirror-device', 'mirror-video', 'mirror-audio', 'mirror-profile']) el(id).disabled = busy || mirrorLive;
@@ -223,20 +224,21 @@ function scanSourceChanged() {
 for (const tile of document.querySelectorAll('[data-jump]')) {
   const separate = Boolean(tile.closest('#toolbox') && tile.classList.contains('tool-tile'));
   if (separate) tile.title = 'Open tool';
-  tile.addEventListener('click', () => {
-    if (busy) return;
-    if (separate && preferences.separate) {
-      run('Opening tool window…', () => invoke('open_tool_window', {
-        view: tile.dataset.jump,
-        scanSource: tile.dataset.scanSource || null
-      }));
-      return;
-    }
+  const navigate = () => {
     if (tile.dataset.scanSource) {
       el('scan-source').value = tile.dataset.scanSource;
       scanSourceChanged();
     }
     showView(tile.dataset.jump);
+  };
+  tile.addEventListener('click', async () => {
+    if (busy) return;
+    if (separate && preferences.separate && !selectedPhone && !phoneBinding) {
+      try {
+        if (await invoke('open_tool_window', {view:tile.dataset.jump, scanSource:tile.dataset.scanSource || null})) return;
+      } catch (error) { status(String(error), 'error'); return; }
+    }
+    navigate();
   });
 }
 el('scan-source').addEventListener('change', scanSourceChanged);
@@ -477,8 +479,10 @@ function renderStorageDetails() {
         storagePhoneDetails = await invoke('android_details', {id: phone.target, transport: phone.transport});
         renderStorageDetails();
       }));
-      storageAction('Screen mirror', () => run('Opening the selected screen…', () => invoke('open_phone_window', {transport:phone.transport,id:phone.target,category:'mirror'})));
+      storageAction('Screen mirror', () => openMirrorTool(phone.transport, phone.target));
     }
+    storageAction('Combined media scan…', () => openDeletedRecovery({phone, method:'combined'}));
+    storageAction('Recover permanently deleted files…', () => openDeletedRecovery({phone}));
   } else if (disk) {
     const volume = disk.volumes.find(item => item.id === storageSelection.volume);
     const meter = volume || disk.volumes.find(item => item.capacity_scope === 'APFS shared container') || disk.volumes.find(item => item.free != null);
@@ -487,6 +491,8 @@ function renderStorageDetails() {
     el('storage-detail-subtitle').textContent = volume ? (volume.format?.toUpperCase() || 'Volume') : diskType(disk);
     if (meter) showCapacity(meter.size, meter.free, meter.capacity_scope || meter.name);
     fields = [['Identifier', volume?.id || disk.id], ['Interface', disk.bus], ['Drive size', disk.size == null ? null : size(disk.size)], ['Partition map', disk.partition_map && words(disk.partition_map)], ['Block size', disk.block_size == null ? null : size(disk.block_size)], ['Volumes', number.format(disk.volumes.length)]];
+    storageAction('Combined media scan…', () => openDeletedRecovery({storage: volume?.name || disk.name, method:'combined'}));
+    storageAction('Recover permanently deleted files…', () => openDeletedRecovery({storage: volume?.name || disk.name}));
     if (volume) {
       fields.push(['Mount', volume.mount || 'Unmounted', true], ['Access', volume.writable == null ? null : volume.writable ? 'Writable' : 'Read-only']);
       if (volume.selectable) storageAction('Scan files', () => scanStorageVolume(volume));
@@ -529,6 +535,7 @@ let browseRowCount = 0;
 let fileCategory = 'files';
 let fileFolder = '';
 let fileBrowserConnection = null;
+let browserPhone = null;
 let phonePanelKey = null;
 let phoneSpecsRequest = null;
 let dialogPhone = null;
@@ -638,7 +645,18 @@ function openSharedFolder(path) {
 el('show-hidden').addEventListener('change', () => {browsePage=0;renderPhoneResults();});
 
 function openPhoneFiles(phone, category) {
-  run('Opening the phone file manager…', () => invoke('open_phone_window', {transport:phone.transport, id:phone.target, category}));
+  if (busy || !readyPhone(phone) || !matchesPhoneBinding(phone)) return;
+  const changed = browserPhone?.id !== phone.target || browserPhone.transport !== phone.transport;
+  browserPhone = {transport:phone.transport, id:phone.target};
+  phoneMode = phone.transport === 'android_wireless' ? 'wireless' : 'usb';
+  selectedPhone = indexDetectedPhone(phone);
+  if (changed) {
+    fileBrowserConnection = null;
+    el('browse-volume').replaceChildren(new Option('Internal shared storage', 'internal'));
+    el('phone-live-query').value = '';
+  }
+  showView('phone-files');
+  loadPhoneFiles(category);
 }
 
 function loadPhoneFiles(category, folder = '', refreshConnection = false) {
@@ -659,7 +677,8 @@ function loadPhoneFiles(category, folder = '', refreshConnection = false) {
       if (!fileBrowserConnection || refreshConnection) {
         fileBrowserConnection = null;
         await loadPhones();
-        const detected = currentPhone();
+        const bound = browserPhone || phoneBinding;
+        const detected = [...usbPhones, ...wirelessPhones].find(p => p.transport === bound?.transport && p.target === bound?.id);
         if (detected && readyPhone(detected)) {
           const volumes = await invoke('phone_volumes', {transport: detected.transport, id: detected.target});
           fileBrowserConnection = {phone: detected, volumes: volumes || ['internal']};
@@ -673,7 +692,7 @@ function loadPhoneFiles(category, folder = '', refreshConnection = false) {
       const {phone, volumes} = fileBrowserConnection;
       fileFolder = folder;
       el('phone-files-device').textContent = `${phone.name} · ${phone.transport === 'android' ? 'USB' : 'Paired Wi-Fi'}`;
-      if (category === 'trash') el('phone-files-device').textContent += ' · Shared-storage recycle bins and Android trash filenames.';
+      if (category === 'trash') el('phone-files-device').textContent += ' · Items retained in Android trash and shared recycle bins.';
       if(category==='thumbnails')el('phone-files-device').textContent+=' · Thumbnail or media cache candidates. An original can still exist.';
       const storage=el('browse-volume'),previous=storage.value;
       storage.replaceChildren(...volumes.map(v=>new Option(v==='internal'?'Internal shared storage':'Mounted storage · '+v,v)));
@@ -729,6 +748,7 @@ function phoneStatus(phone) {
 function readyPhone(phone) { return Boolean(phone.target && ['device', 'attached'].includes(phone.state)); }
 
 function capturePhoneCategory(phone, scope) {
+  el('phone-clone-receipt').hidden = true;
   const transport = el('acquisition-transport');
   transport.value = phone.transport;
   el('acquisition-device').replaceChildren(new Option(phone.name, phone.target));
@@ -862,8 +882,11 @@ function renderPhoneDetails(phone) {
   if (phone.transport === 'ios' && phone.target) {
     actions.push(phoneCategoryButton('files', 'Browse shared media', 'Open this iPhone or iPad over USB', () => window.openPortableIos(phone.target)));
   }
+  actions.push(combinedPhoneButton(phone), deletedPhoneButton(phone));
+  if (phone.transport.startsWith('android')) actions.push(androidHistoryButton(phone));
   if (android) {
-    actions.push(phoneCategoryButton('trash', 'Recently deleted', 'Find trashed files on this phone', () => openPhoneFiles(phone, 'trash')));
+    actions.unshift(phoneCopiesButton(phone));
+    actions.push(phoneCategoryButton('trash', 'Browse phone trash', 'Find trashed files on this phone', () => openPhoneFiles(phone, 'trash')));
     actions.push(phoneCategoryButton('hidden', 'Find hidden files', 'Search hidden files and folders', () => openPhoneFiles(phone, 'hidden')));
     actions.push(phoneCategoryButton('files', 'Browse files', 'Open file manager', () => openPhoneFiles(phone, 'files')));
     actions.push(phoneCategoryButton('automation','AI investigation','Run checks on this phone',()=>openAgent(phoneKey(phone))));
@@ -876,13 +899,19 @@ function renderPhoneDetails(phone) {
         showView('transfer');
       }));
     }
-    management.push(phoneCategoryButton('mirror', 'Screen mirror', 'Open dedicated window', () => run('Opening the selected screen…', () => invoke('open_phone_window', {transport:phone.transport,id:phone.target,category:'mirror'}))));
+    management.push(phoneCategoryButton('mirror', 'Screen mirror', 'Set up this phone’s mirror', () => openMirrorTool(phone.transport, phone.target)));
     management.push(phoneCategoryButton('apps', 'Phone companion', 'Inspect files and restore backups', () => el('phone-companion-dialog').showModal()));
   } else if (readyPhone(phone) && phone.transport === 'ios') {
     management.push(phoneCategoryButton('downloads', 'iOS backup', 'Collect device backup', () => capturePhoneCategory(phone, 'shared')));
     management.push(phoneCategoryButton('service', 'iPhone & iPad service', 'Check boot mode', () => showView('service-ios')));
   } else {
     management.push(phoneCategoryButton('phone', 'Authorize phone', 'Connection instructions', () => openPhoneAuthorization(phone)));
+  }
+  if (readyPhone(phone)) {
+    management.push(phoneCategoryButton('capture', 'Forensic phone clone', 'Save the full supported logical capture and hash inventory', () => {
+      capturePhoneCategory(phone, 'shared');
+      el('forensic-phone-clone').click();
+    }));
   }
   actions.push(phoneCategoryButton('chat', 'WhatsApp exports', 'Read exported chat text', () => {
     el('record-kind').value = 'whatsapp_export';
@@ -956,15 +985,17 @@ el('toggle-screen').addEventListener('click', async () => {
 function enlargePhone(){
   const phone=currentPhone();
   if(!phone || !readyPhone(phone))return;
-  run('Opening enlarged live screen…',async()=>{
-    await invoke('open_phone_window',{transport:phone.transport,id:phone.target,category:'live-screen'});
-    stopPhoneScreen();
-  });
+  enlargedPhone = {transport:phone.transport, id:phone.target};
+  stopPhoneScreen();
+  el('live-window-device').textContent = phone.name;
+  showView('live-screen');
+  startEnlarged();
 }
 el('enlarge-screen').addEventListener('click',enlargePhone);
 el('phone-screen-frame').addEventListener('click',enlargePhone);
 el('phone-screen-frame').addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();enlargePhone();}});
 let enlargedSession=null;
+let enlargedPhone=null;
 function pauseEnlarged(message='Preview paused.'){
   clearTimeout(enlargedSession?.timer);enlargedSession=null;
   const image=el('live-window-image');image.removeAttribute('src');image.hidden=true;
@@ -972,14 +1003,15 @@ function pauseEnlarged(message='Preview paused.'){
   el('live-window-status').textContent=message;
 }
 function startEnlarged(){
-  if(!phoneBinding || enlargedSession || document.hidden)return;
+  const target=enlargedPhone || phoneBinding;
+  if(!target || enlargedSession || document.hidden || el('live-screen').hidden)return;
   const session={};enlargedSession=session;
   const image=el('live-window-image'),stage=el('live-window-stage');
   el('live-window-toggle').textContent='Pause';
   async function refresh(){
     try{
       const edge=Math.ceil(Math.max(stage.clientWidth,stage.clientHeight)*(window.devicePixelRatio||1));
-      const frame=await invoke('read_screen_frame',{...phoneBinding,edge:Math.min(2048,edge)});
+      const frame=await invoke('read_screen_frame',{...target,edge:Math.min(2048,edge)});
       if(enlargedSession!==session)return;
       image.src=frame;image.hidden=false;
       el('live-window-status').textContent='';
@@ -1022,9 +1054,14 @@ function renderScanTarget() {
   target.textContent=phone ? phone.name+' · '+phoneStatus(phone)+' · ID ending '+phone.target.slice(-6) : 'No phone selected.';
   const actions=el('scan-phone-actions');
   actions.replaceChildren();
+  actions.append(combinedPhoneButton(phone), deletedPhoneButton(phone));
   if (!phone) return;
+  if (phone.transport.startsWith('android')) {
+    if (readyPhone(phone)) actions.prepend(phoneCopiesButton(phone));
+    actions.append(androidHistoryButton(phone));
+  }
   if (phone.transport==='ios') actions.append(phoneCategoryButton('capture','Acquire iOS backup','Collect a trusted backup',()=>capturePhoneCategory(phone,'shared')));
-  else for (const [label,category] of [['Recently deleted','trash'],['Scan hidden files','hidden'],['Find encrypted files','encrypted'],['Thumbnail caches','thumbnails'],['Browse folders','files'],['Find photos','photos'],['Find documents','documents']]) {
+  else for (const [label,category] of [['Browse phone trash','trash'],['Scan hidden files','hidden'],['Find encrypted files','encrypted'],['Thumbnail caches','thumbnails'],['Browse folders','files'],['Find photos','photos'],['Find documents','documents']]) {
     actions.append(phoneCategoryButton(category,label,'',()=>openPhoneFiles(phone,category)));
   }
 }
@@ -1034,10 +1071,21 @@ document.addEventListener('selection-changed',renderScanTarget);
 document.addEventListener('view-changed',event=>{if(event.detail==='scan')renderScanTarget();});
 let agentTarget = 'image';
 let displayedAgentSource;
+let agentPlanVersion = 0;
+function clearAgentPlan() {
+  agentPlanVersion++;
+  el('agent-approved').querySelectorAll('label').forEach(label=>label.remove());
+  el('agent-approved').hidden = true;
+  el('agent-plan-note').textContent = '';
+}
 function agentSourceIdentity() {
   return agentTarget === 'image' ? selections.get('image') : agentTarget;
 }
 function agentPhones(){return [...usbPhones,...wirelessPhones].filter(p=>readyPhone(p) && matchesPhoneBinding(p) && p.transport.startsWith('android'));}
+function resetAgentWorkers() {
+  el('agent-verify').checked=false;
+  el('agent-reference').checked=false;
+}
 function syncAgent(){
   const picker=el('agent-target'), phones=agentPhones();
   if(agentTarget!=='image' && !phones.some(p=>phoneKey(p)===agentTarget))agentTarget='';
@@ -1046,13 +1094,28 @@ function syncAgent(){
   const source = agentSourceIdentity();
   if (source !== displayedAgentSource) {
     displayedAgentSource = source;
+    resetAgentWorkers();
+    clearAgentPlan();
     el('agent-result').textContent = '';
   }
-  const provider=el('agent-provider').value;
+  const mode=el('agent-mode').value;
+  const provider=mode==='manual'?'standard':el('agent-provider').value;
+  const allowWorkers=mode==='auto' && provider==='ollama';
+  el('agent-workers').hidden=!allowWorkers;
+  if (!allowWorkers) resetAgentWorkers();
+  el('agent-verify').disabled=!el('agent-save').checked;
+  if (el('agent-verify').disabled) el('agent-verify').checked=false;
+  el('agent-provider-row').hidden=mode==='manual';
+  el('agent-plan-panel').hidden=mode==='auto';
+  el('agent-preview').textContent=mode==='manual'?'List available checks':'Preview proposed plan';
+  el('agent-run').textContent=mode==='auto'?'Choose output and investigate':'Run selected checks';
   el('agent-model-row').hidden=provider==='standard';
+  el('agent-installed').hidden=provider!=='ollama';
+  if(provider==='ollama') el('agent-model').setAttribute('list','local-models');
+  else el('agent-model').removeAttribute('list');
   el('agent-model-note').hidden=provider==='standard';
   el('agent-connection').hidden=provider!=='compatible';
-  el('agent-method').textContent=agentTarget==='image'?'Checks validated media signatures and FAT32 deleted entries at offset zero.':agentTarget?'Lists shared files and checks for hidden files, trash and encrypted filenames.':'Select the source to examine.';
+  el('agent-method').textContent=agentTarget==='image'?(el('agent-save').checked?'Recovers media from deleted filesystem records across supported image partitions and checks validated signatures. Signature matches alone cannot establish deletion.':'Checks validated signatures and FAT32 deleted entries at offset zero. Enable saving copies for partition-aware deleted-media recovery.'):agentTarget?'Lists shared files and checks for hidden files, trash and encrypted filenames.':'Select the source to examine.';
 }
 function openAgent(key){agentTarget=key;syncAgent();showView('automation');}
 function indexDetectedPhone(phone) {
@@ -1064,22 +1127,94 @@ function indexDetectedPhone(phone) {
 }
 el('scan-to-agent').addEventListener('click',()=>openAgent(sourceSlot()==='phone'?scanPhoneKey:'image'));
 el('agent-target').addEventListener('change',()=>{agentTarget=el('agent-target').value;el('agent-result').textContent='';syncAgent();});
-el('agent-provider').addEventListener('change',syncAgent);
+for (const id of ['agent-provider','agent-mode','agent-save']) {
+  el(id).addEventListener('change',()=>{clearAgentPlan();syncAgent();});
+}
+for (const id of ['agent-model','agent-url','agent-token']) el(id).addEventListener('input',()=>{clearAgentPlan();resetAgentWorkers();});
+el('agent-model-fit').addEventListener('click',()=>run('Reading system memory…',async()=>{
+  const profile=await invoke('local_model_fit');
+  const memory=profile.ram_gib===null ? 'Total RAM unavailable.' : profile.ram_gib+' GiB total RAM · '+profile.arch+'.';
+  el('agent-fit-status').textContent=memory+' Suggested starting model: '+profile.model+' ('+profile.download+' download). Runtime and context need additional memory.';
+  el('agent-pull-command').textContent='ollama pull '+profile.model;
+}));
+el('agent-list-models').addEventListener('click',()=>run('Finding local models…',async()=>{
+  const list=el('local-models'), status=el('agent-list-status');
+  list.replaceChildren();
+  status.textContent='';
+  const models=await invoke('list_local_investigation_models');
+  for(const model of models) list.append(new Option(model.name+' · '+Math.ceil(model.bytes/1e6)+' MB',model.name));
+  if(models.length && !el('agent-model').value.trim()) { el('agent-model').value=models[0].name; clearAgentPlan(); }
+  status.textContent=models.length ? models.length+' installed. Choose a model in the Model ID field.' : 'No installed local models found.';
+}));
 el('agent-refresh').addEventListener('click',()=>run('Detecting phones…',async()=>{await loadPhones();syncAgent();}));
 el('agent-pick').addEventListener('click',()=>run('Choosing an image…',async()=>{
   const chosen=await invoke('pick_source',{slot:'image'}); if(chosen){agentTarget='image';setSelection('image',chosen,'image-name','Choose an image');resetScan();el('agent-result').textContent='';syncAgent();}
+}));
+function investigationModel() {
+  const provider=el('agent-mode').value==='manual'?'standard':el('agent-provider').value;
+  const model=provider==='standard'?null:{name:el('agent-model').value.trim(),endpoint:provider==='compatible'?el('agent-url').value.trim():null,token:provider==='compatible'?(el('agent-token').value||null):null};
+  if(model && !model.name)throw Error('Enter the model ID.');
+  if(provider==='compatible' && !model.endpoint)throw Error('Enter the chat completions URL.');
+  return model;
+}
+el('agent-preview').addEventListener('click',()=>run('Preparing the investigation plan…',async()=>{
+  if(!agentSourceIdentity()) throw Error('Choose a source first.');
+  clearAgentPlan();
+  const version=agentPlanVersion, manual=el('agent-mode').value==='manual';
+  const reply=await invoke('preview_investigation_plan',{image:agentTarget==='image',recover:el('agent-save').checked,model:investigationModel()});
+  if(version!==agentPlanVersion) return;
+  for(const name of reply.checks) {
+    const label=document.createElement('label');
+    const item=document.createElement('input');
+    item.type='checkbox'; item.value=name; item.checked=!manual;
+    label.append(item,' '+words(name));
+    el('agent-approved').append(label);
+  }
+  el('agent-approved').hidden=false;
+  el('agent-plan-note').textContent=reply.warning?'Using the built-in plan. '+reply.warning : 'Only the checked items will run.';
 }));
 el('agent-run').addEventListener('click',()=>run('Running the investigation…',async()=>{
   el('agent-result').textContent='';
   const phone=agentPhones().find(p=>phoneKey(p)===agentTarget);
   if(!phone && (agentTarget!=='image' || !selections.has('image')))throw Error('Choose an evidence source first.');
-  const provider=el('agent-provider').value;
-  const model=provider==='standard'?null:{name:el('agent-model').value.trim(),endpoint:provider==='compatible'?el('agent-url').value.trim():null,token:provider==='compatible'?(el('agent-token').value||null):null};
-  if(model && !model.name)throw Error('Enter the model ID.');
-  if(provider==='compatible' && !model.endpoint)throw Error('Enter the chat completions URL.');
+  const model=investigationModel();
+  const reviewed=el('agent-mode').value!=='auto';
+  const approvedChecks=Array.from(el('agent-approved').querySelectorAll('input:checked'), check=>check.value);
+  if(reviewed && !approvedChecks.length) throw Error('Review and select at least one check first.');
+  const verify_outputs=el('agent-verify').checked;
+  const lookup_reference=el('agent-reference').checked;
+  const permissions=!reviewed && model && !model.endpoint && (verify_outputs || lookup_reference)
+    ? {workers:{verify_outputs,lookup_reference}} : {};
+  resetAgentWorkers();
   const startedSource = agentSourceIdentity();
-  const result=await invoke('run_investigation',{target:phone?{kind:'android',transport:phone.transport,id:phone.target}:{kind:'image'},model,recover:el('agent-save').checked});
-  if(result && startedSource === agentSourceIdentity())el('agent-result').textContent=result.checks.map(c=>words(c.check)+' · '+(c.status||c.matches+' matches')+(c.partial?' (partial)':'')).join(' | ')+' · '+result.verified_copies+' verified copies · '+result.output;
+  const result=await invoke('run_investigation',{target:phone?{kind:'android',transport:phone.transport,id:phone.target}:{kind:'image'},model,recover:el('agent-save').checked,...(reviewed?{approvedChecks}:{}),...permissions});
+  if(!result || startedSource !== agentSourceIdentity())return;
+  el('agent-result').textContent=result.checks.map(c=>words(c.check)+' · '+(c.status||c.matches+' matches')+(c.partial?' (partial)':'')).join(' | ')+' · '+result.verified_copies+' verified copies · '+result.output;
+  if (result.assistant) {
+    const review=result.assistant;
+    const labels={
+      verify_copies:'Verify saved copies against the recorded hashes.',
+      inspect_coverage:'Review any incomplete or unavailable checks.',
+      review_matches:'Review the reported matches and their provenance.',
+      look_for_image_or_backup:'Check an earlier backup or an acquired storage image for missing phone data.',
+      compare_independent_capture:'Compare with an independent capture or an earlier backup if available.'
+    };
+    if (review.status==='workers_ran') {
+      for (const {worker,outcome} of review.jobs) {
+        if (worker==='verify_outputs') {
+          el('agent-result').append(document.createElement('br'), 'Verification worker · '+outcome.copies+' copies rechecked · '+words(outcome.status));
+        } else if (worker==='lookup_reference') {
+          const ref=outcome.reference;
+          el('agent-result').append(document.createElement('br'), 'Reference worker · '+(ref ? ref.title+' · '+words(outcome.status)+' · '+ref.summary : outcome.reason));
+        }
+      }
+    }
+    const note = review.status==='workers_ran' ? '' : review.status==='reviewed' ? 'Local model suggests '+review.priorities.map(key=>labels[key]).join(' ')
+      : review.status==='built_in_fallback' ? 'Built-in checks ran because local planning was unavailable. '+review.message
+      : 'Local review unavailable. '+review.message;
+    if(note) el('agent-result').append(document.createElement('br'), note);
+    if(review.save_warning) el('agent-result').append(' '+review.save_warning);
+  }
 }));
 document.addEventListener('selection-changed',syncAgent);
 document.addEventListener('view-changed',event=>{if(event.detail==='automation')syncAgent();});
@@ -1298,6 +1433,7 @@ function syncAcquisitionSource() {
   el('acquisition-method').textContent = {android:'Android shared files and device information',ios:'iPhone or iPad logical backup',camera:'Camera file collection'}[source] || '';
   el('acquisition-connection-label').hidden = source !== 'android';
   el('acquisition-scope-label').hidden = source !== 'android';
+  el('forensic-phone-clone').hidden = !['android','ios'].includes(source);
   for (const option of select.options) option.hidden = !option.value.startsWith('android');
   for (const button of document.querySelectorAll('.acquisition-sources button')) {
     button.setAttribute('aria-pressed', String(button.dataset.sourceRoute === source));
@@ -1381,11 +1517,11 @@ function syncBackupOptions() {
   const android = connection.startsWith('android');
   el('capture-folders').hidden = !android || el('acquisition-scope').value !== 'selected_folders';
   el('acquisition-content-note').textContent = android
-    ? 'Android backup copies readable shared files and can include device details.'
-    : connection === 'ios' ? 'A trusted iPhone or iPad supplies the logical backup. The device determines which data it includes.' : '';
+    ? 'Capture copies your selection. Forensic phone clone collects all readable primary shared storage and compares the saved files with device-side hashes.'
+    : connection === 'ios' ? 'Forensic phone clone requests a full computer backup from the trusted device and verifies the saved files. iOS determines which data it includes.' : '';
 }
 el('acquisition-scope').addEventListener('change', () => { syncBackupOptions(); controls(); });
-el('acquisition-device').addEventListener('change', () => controls());
+el('acquisition-device').addEventListener('change', () => { el('phone-clone-receipt').hidden = true; controls(); });
 el('capture-preferences').onclick = () => {
   showView('settings');
   el('settings-scope').focus();
@@ -1438,6 +1574,30 @@ el('start-acquisition').addEventListener('click', () => run('Capturing and verif
   el('acquisition-status').textContent = `Saved ${number.format(result.files)} verified files · ${size(result.bytes)} · ${result.output}`;
   el('examine-capture').hidden = false;
   return 'Capture saved with its SHA-256 manifest.';
+}));
+
+el('forensic-phone-clone').addEventListener('click', () => run('Acquiring the phone and verifying the saved files…', async () => {
+  const result = await invoke('capture_usb_device', {
+    transport:el('acquisition-transport').value, id:el('acquisition-device').value,
+    scope:'shared', scopes:null, forensic:true
+  });
+  if (!result || !result.clone_coverage) return '';
+  window.lastForensicPhoneClone = result.output;
+  const receipt = el('phone-clone-receipt');
+  const coverage = result.clone_coverage;
+  const hashes = coverage.source_hashes;
+  const verification = hashes
+    ? `${number.format(hashes.matched)} source hashes match · ${number.format(hashes.mismatched)} differ · ${number.format(hashes.source_only)} missing from copy · ${number.format(hashes.saved_only)} saved only · ${number.format(hashes.unreadable)} unreadable at source`
+    : 'Two independent reads verified the saved files. No device-side hashes were available.';
+  receipt.replaceChildren(text('h3', 'Forensic phone clone · ' + words(coverage.status)),
+    text('p', result.scope + ' · ' + words(coverage.transport)),
+    text('p', `${number.format(result.files)} files · ${size(result.bytes)} · ${number.format(result.elapsed_ms / 1000)} s` + (result.bytes_per_second ? ' · ' + size(result.bytes_per_second) + '/s' : '')),
+    text('p', verification), text('p', 'Inventory SHA-256 · ' + result.inventory_sha256),
+    text('p', 'Outside the capture scope · ' + coverage.excluded.join('. ')),
+    ...coverage.issues.map(issue => text('p', issue)), text('p', 'Manifest · ' + result.output + '/acquisition.json'));
+  receipt.hidden = false;
+  el('examine-capture').hidden = false;
+  return coverage.status === 'partial' ? 'Partial capture saved. Review its coverage and verification details.' : 'Forensic phone clone saved.';
 }));
 
 el('examine-capture').addEventListener('click', () => run('Opening captured files…', async () => {
@@ -1529,6 +1689,7 @@ el('service-capture').addEventListener('click', () => {
 for (const [id, action] of [
   ['service-browse', phone => openPhoneFiles(phone, 'files')],
   ['service-trash', phone => openPhoneFiles(phone, 'trash')],
+  ['service-deleted', phone => openDeletedRecovery({phone})],
   ['service-terminal', openTerminal],
   ['service-agent', phone => {
     el('agent-save').checked = true;
@@ -1609,8 +1770,21 @@ el('change-ios-recovery').addEventListener('click', () => {
     return '';
   });
 });
-function openMirrorTool(transport = null) {
-  run('Opening Screen mirror…', () => invoke('open_tool_window', {view:'mirror', scanSource:transport}));
+function openMirrorTool(transport = null, phoneId = null) {
+  if (busy) return;
+  if (mirrorLive) { showView('mirror'); return; }
+  transport = phoneBinding?.transport || transport || 'android';
+  if (transport === 'ios') return status('Choose an Android phone for screen mirroring.', 'error');
+  el('mirror-transport').value = transport;
+  el('mirror-profile').value = transport === 'android_wireless' ? preferences.wifiQuality : preferences.usbQuality;
+  run('Checking Android authorization…', async () => {
+    showView('mirror');
+    await loadMirrorDevices();
+    if (phoneId) {
+      el('mirror-device').value = phoneId;
+      if (!el('mirror-device').value) throw Error('Reconnect the selected phone and approve its connection.');
+    }
+  });
 }
 
 async function loadMirrorDevices() {
@@ -2338,6 +2512,7 @@ el('run-fqlite').addEventListener('click', () => run('Importing the selected FQL
 
 document.addEventListener('view-changed', ({detail}) => {
   if (detail !== 'my-devices' && liveSession) stopPhoneScreen();
+  if (detail !== 'live-screen' && enlargedSession) pauseEnlarged();
   if (detail === 'capture') syncAcquisitionSource();
   if (detail === 'forensics') { showAnalysisPanel(activeAnalysis); refreshHelpers(); refreshPortablePack(); }
   if (busy) return;
@@ -2487,3 +2662,19 @@ el('batch-run').onclick=async()=>{
   }catch(error){result.textContent=String(error);}
   finally{for(const id of ['batch-run','batch-operation','batch-selection'])el(id).disabled=false;}
 };
+
+el('home-chat-form').onsubmit = event => {
+  event.preventDefault();
+  if (busy) return;
+  el('composer-open').click();
+  if (!el('composer-dialog').open) return;
+  const draft = el('home-chat-message');
+  if (draft.value.trim()) {
+    const message = el('composer-message');
+    message.value = draft.value.trim();
+    message.dispatchEvent(new Event('input', {bubbles:true}));
+    draft.value = '';
+  }
+  el('composer-message').focus();
+};
+el('home-models').onclick = () => { if (!busy) window.openModelManager(); };

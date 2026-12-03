@@ -258,31 +258,26 @@ pub(super) async fn inspect_catalogue_entry(
             .and_then(|ext| ext.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let preview =
-            if matches!(suffix.as_str(), "jpg" | "jpeg" | "png") && length <= 16 * 1024 * 1024 {
-                let report = omnirecovery::scan(&path).map_err(error)?;
-                if report.source_sha256 != file.sha256 {
-                    return Err("The file changed while preparing its preview.".into());
-                }
-                if let Some(finding) = report
-                    .findings
-                    .iter()
-                    .find(|finding| finding.offset == 0 && finding.length == length)
-                {
-                    let bytes = omnirecovery::recover_candidate(&path, &file.sha256, finding)
-                        .map_err(error)?;
-                    let mime = if finding.media_type == MediaType::Png {
-                        "image/png"
-                    } else {
-                        "image/jpeg"
-                    };
-                    Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
-                } else {
-                    None
-                }
+        let preview = if matches!(suffix.as_str(), "jpg" | "jpeg" | "png" | "bmp")
+            && length <= 16 * 1024 * 1024
+        {
+            let report = omnirecovery::scan(&path).map_err(error)?;
+            if report.source_sha256 != file.sha256 {
+                return Err("The file changed while preparing its preview.".into());
+            }
+            if let Some(finding) = report.findings.iter().find(|finding| {
+                finding.offset == 0 && finding.length == length && finding.media_type.is_photo()
+            }) {
+                let bytes =
+                    omnirecovery::recover_candidate(&path, &file.sha256, finding).map_err(error)?;
+                let mime = finding.media_type.photo_mime().expect("verified photo");
+                Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
             } else {
                 None
-            };
+            }
+        } else {
+            None
+        };
         Ok(json!({"sha256":file.sha256,"bytes":file.length,"preview":preview}))
     })
     .await
@@ -494,6 +489,112 @@ pub(super) async fn analyze_phone_artifacts(
 }
 
 #[tauri::command]
+pub(super) async fn select_deleted_image(
+    state: State<'_, Shared>,
+    path: Option<String>,
+    from_image: Option<bool>,
+) -> Result<Selection, String> {
+    let state = state.inner().clone();
+    work(move || {
+        let source = match (path, from_image.unwrap_or(false)) {
+            (None, true) => selected(&state, Source::Image)?,
+            (Some(path), false) if Path::new(&path).is_absolute() => PathBuf::from(path),
+            _ => return Err("Enter an absolute path to an acquired image file.".into()),
+        };
+        set_source(&state, Source::DeletedImage, source)
+    })
+    .await
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DeletedMethod {
+    Combined,
+    Filesystem,
+    Carve,
+}
+
+#[tauri::command]
+pub(super) async fn run_deleted_recovery(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    method: DeletedMethod,
+    scope: String,
+    sector_offset: Option<u64>,
+    sector_size: u32,
+    job_id: Option<String>,
+    include_hidden: Option<bool>,
+) -> Result<Option<Value>, String> {
+    let image = selected(&state, Source::DeletedImage)?;
+    if !matches!(
+        scope.as_str(),
+        "all" | "media" | "photos" | "videos" | "audio"
+    ) || !matches!(sector_size, 512 | 4096)
+    {
+        return Err("Choose a supported file scope and sector size.".into());
+    }
+    if matches!(method, DeletedMethod::Carve) && include_hidden.unwrap_or(false) {
+        return Err("Hidden file attributes require a filesystem scan.".into());
+    }
+    if matches!(method, DeletedMethod::Combined) && scope == "all" {
+        return Err("Combined scanning supports photos, videos and audio.".into());
+    }
+    if matches!(method, DeletedMethod::Carve | DeletedMethod::Combined) && sector_offset.is_some() {
+        return Err("Signature carving scans the entire image. Clear the partition offset.".into());
+    }
+    let offset = sector_offset
+        .map(|n| {
+            n.checked_mul(u64::from(sector_size))
+                .ok_or("The partition offset is too large.")
+        })
+        .transpose()?;
+    work(move || {
+        let progress = JobProgress { app: &app, event: "deleted-recovery-progress", job: job_id.as_deref() };
+        progress.notify("destination", "Choose a folder for recovered copies", 0, None, "files");
+        let Some(output) = picked(app.dialog().file().set_title("Save recovered files to a different drive").blocking_pick_folder())? else {
+            return Ok(None);
+        };
+        let summary = match method {
+            DeletedMethod::Combined => tracked(&app, "combined_media_scan", || {
+                let report = omnirecovery::combined_media_scan_with_progress(&image, &output, &scope, None, sector_size, include_hidden.unwrap_or(true), |p| {
+                    let label=p.phase.replace('_', " ");
+                    progress.notify(p.phase, &label, p.completed, p.total, p.unit);
+                }).map_err(error)?;
+                Ok(json!({"method":"combined","output":report.output,"recovered":report.unique,"failed":report.skipped,"details":report}))
+            })?,
+            DeletedMethod::Filesystem => tracked(&app, "recover_deleted_filesystem", || {
+                let report = omnirecovery::recover_deleted_batch_with_progress(&image, &output, &scope, offset, sector_size, include_hidden.unwrap_or(false), |p| {
+                    let message = match p.phase {
+                        "staging" => "Making and hashing a working copy of the source",
+                        "listing" => "Reading filesystem directory records",
+                        "recovering" => "Processing candidate files",
+                        "copying_candidate" => "Copying candidate content",
+                        "verifying" => "Verifying the image and saved files",
+                        "complete" => "Recovery manifest written",
+                        _ => p.phase,
+                    };
+                    progress.notify(p.phase, message, p.completed, p.total, p.unit);
+                }).map_err(error)?;
+                Ok(json!({"method":"filesystem","output":report.output,"recovered":report.recovered,
+                          "failed":report.skipped,"details":report}))
+            })?,
+            DeletedMethod::Carve => tracked(&app, "recover_signature_candidates", || {
+                let report = omnirecovery::photorec_carve_with_progress(&image, &output, &scope, |phase, message, done, total| progress.notify(phase, message, done, total, "bytes")).map_err(error)?;
+                let candidates = || report.files.files.iter().filter(|(path,_)| path.starts_with("carved.") && !path.ends_with("/report.xml"));
+                let count = candidates().count();
+                let items: Vec<_> = candidates().take(100).map(|(path, file)| json!({
+                    "saved":format!("data/{path}"), "status":"saved", "bytes":file.length,
+                    "sha256":file.sha256, "provenance":"signature_candidate"
+                })).collect();
+                Ok(json!({"method":"carve","output":report.output,"recovered":count,"failed":0,
+                          "details":{"engine":"PhotoRec","items":items,"manifest":report.output.join("data/omnirecovery-analysis.json")}}))
+            })?,
+        };
+        Ok(Some(summary))
+    }).await
+}
+
+#[tauri::command]
 pub(super) async fn list_deleted_evidence(
     app: AppHandle,
     state: State<'_, Shared>,
@@ -688,15 +789,33 @@ pub(super) async fn carve_scan_image(
     app: AppHandle,
     state: State<'_, Shared>,
     format: String,
+    job_id: Option<String>,
 ) -> Result<Value, String> {
     let image = selected(&state, Source::Image)?;
     work(move || {
+        let progress = JobProgress {
+            app: &app,
+            event: "media-scan-progress",
+            job: job_id.as_deref(),
+        };
+        progress.notify(
+            "destination",
+            "Choose where to save the carved files",
+            0,
+            None,
+            "files",
+        );
         let Some(destination) = forensic_report_destination(&app)? else {
             return Ok(Value::Null);
         };
         tracked(&app, "photorec_format_scan", || {
-            let report = omnirecovery::photorec_carve_format(&image, &destination, &format)
-                .map_err(error)?;
+            let report = omnirecovery::photorec_carve_with_progress(
+                &image,
+                &destination,
+                &format,
+                |phase, message, done, total| progress.notify(phase, message, done, total, "bytes"),
+            )
+            .map_err(error)?;
             let matches = report
                 .files
                 .files
@@ -850,6 +969,7 @@ pub(super) async fn capture_usb_device(
     id: String,
     scope: omnirecovery::AndroidScope,
     scopes: Option<Vec<omnirecovery::AndroidScope>>,
+    forensic: Option<bool>,
 ) -> Result<Option<Value>, String> {
     startup.check_phone(transport, &id)?;
     let state = state.inner().clone();
@@ -857,17 +977,21 @@ pub(super) async fn capture_usb_device(
         let folder = app
             .dialog()
             .file()
-            .set_title("Choose a private destination for the USB capture")
+            .set_title("Choose a destination for the device acquisition")
             .blocking_pick_folder();
         let Some(destination) = picked(folder)? else {
             return Ok(None);
         };
-        let result = omnirecovery::acquire_device_scopes(
-            transport,
-            &id,
-            scopes.as_deref().unwrap_or(&[scope]),
-            &destination,
-        )
+        let result = if forensic == Some(true) {
+            omnirecovery::acquire_phone_clone(transport, &id, &destination)
+        } else {
+            omnirecovery::acquire_device_scopes(
+                transport,
+                &id,
+                scopes.as_deref().unwrap_or(&[scope]),
+                &destination,
+            )
+        }
         .map_err(error)?;
         let slot = match transport {
             omnirecovery::Transport::Ios => Source::IosExport,
@@ -876,7 +1000,10 @@ pub(super) async fn capture_usb_device(
         };
         lock(&state)?.recent_capture = Some((slot, result.output.join("data")));
         Ok(Some(
-            json!({"output":result.output, "files":result.files.files.len(),"bytes":result.bytes}),
+            json!({"output":result.output, "files":result.file_count, "bytes":result.bytes,
+                "elapsed_ms":result.elapsed_ms, "bytes_per_second":result.bytes_per_second,
+                "inventory_sha256":result.inventory_sha256, "verification":result.verification,
+                "scope":result.scope, "clone_coverage":result.clone_coverage}),
         ))
     })
     .await
@@ -942,16 +1069,21 @@ pub(super) async fn change_ios_recovery(id: String, enter: bool) -> Result<(), S
     .await
 }
 
+struct MirrorWindow {
+    child: std::process::Child,
+    _slot: std::fs::File,
+}
+
 #[derive(Default)]
-pub(super) struct MirrorSession(Arc<Mutex<Option<std::process::Child>>>);
+pub(super) struct MirrorSession(Arc<Mutex<Option<MirrorWindow>>>);
 
 impl MirrorSession {
     pub(super) fn stop_on_exit(&self) {
         if let Ok(mut child) = self.0.lock()
             && let Some(mut process) = child.take()
         {
-            let _ = process.kill();
-            let _ = process.wait();
+            let _ = process.child.kill();
+            let _ = process.child.wait();
         }
     }
 }
@@ -966,11 +1098,11 @@ pub(super) async fn android_details(
     work(move || omnirecovery::inspect_android_details(transport, &id).map_err(error)).await
 }
 
-fn mirror_running(child: &mut Option<std::process::Child>) -> Result<bool, String> {
+fn mirror_running(child: &mut Option<MirrorWindow>) -> Result<bool, String> {
     let Some(process) = child.as_mut() else {
         return Ok(false);
     };
-    if process.try_wait().map_err(error)?.is_some() {
+    if process.child.try_wait().map_err(error)?.is_some() {
         *child = None;
         return Ok(false);
     }
@@ -991,8 +1123,8 @@ pub(super) async fn stop_mirror(state: State<'_, MirrorSession>) -> Result<(), S
         if mirror_running(&mut current)?
             && let Some(mut child) = current.take()
         {
-            let _ = child.kill();
-            child.wait().map_err(error)?;
+            let _ = child.child.kill();
+            child.child.wait().map_err(error)?;
         }
         Ok(())
     })
@@ -1001,6 +1133,7 @@ pub(super) async fn stop_mirror(state: State<'_, MirrorSession>) -> Result<(), S
 
 #[tauri::command]
 pub(super) async fn mirror_android(
+    app: AppHandle,
     startup: State<'_, super::tool_window::Startup>,
     state: State<'_, MirrorSession>,
     id: String,
@@ -1014,12 +1147,13 @@ pub(super) async fn mirror_android(
         if mirror_running(&mut current)? {
             return Err("Stop the active preview before starting another in this window.".into());
         }
+        let slot = tool_window::window_slot(&app, "external-mirror.lock")?.ok_or("A mirror is already open. Close it before opening another.")?;
         let mut child = omnirecovery::start_android_preview(transport, &id, options).map_err(error)?;
         std::thread::sleep(std::time::Duration::from_millis(650));
         if child.try_wait().map_err(error)?.is_some() {
             return Err("scrcpy closed before the preview started. Check the installed version and device connection.".into());
         }
-        *current = Some(child);
+        *current = Some(MirrorWindow { child, _slot: slot });
         Ok(())
     }).await
 }

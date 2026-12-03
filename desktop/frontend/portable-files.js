@@ -15,6 +15,7 @@
 
   function clearFolder() {
     el('portable-ios-actions').hidden = true;
+    el('portable-recover').hidden = true;
     rows.replaceChildren();
     el('portable-table').hidden = true;
     up.hidden = true;
@@ -53,6 +54,7 @@
     const art = el('portable-device-art');
     art.hidden = !device.value;
     if (device.value) art.replaceChildren(productArt(presentPhone({name:option.dataset.name || name, transport:transport.value})));
+    el('portable-recover').hidden = !device.value;
     el('portable-path').textContent = [name, ...path.map(folder => folder.name)].join(' / ');
     up.hidden = !path.length;
     up.onclick = () => list(path.slice(0, -1));
@@ -147,6 +149,10 @@
     }
   }
 
+  el('portable-recover').addEventListener('click', () => {
+    const option = device.selectedOptions[0];
+    if (device.value && option) openDeletedRecovery({phone: {name: option.textContent, transport: transport.value}});
+  });
   el('portable-import').addEventListener('click', () => editFolder('ios_import_file', {}));
   el('portable-mkdir').addEventListener('submit', event => {
     event.preventDefault();

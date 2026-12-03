@@ -44,6 +44,9 @@ pub struct UsbDevice {
     pub platform: &'static str,
     #[serde(skip)]
     serial: Option<String>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip)]
+    adb_interface: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -250,13 +253,29 @@ pub fn discover_phones() -> PhoneInventory {
         )
     });
     let android_error = android.as_ref().err().map(ToString::to_string);
+    let android = android.unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let android = {
+        let mut android = android;
+        if let Ok(physical) = &usb {
+            for serial in physical
+                .iter()
+                .filter(|device| device.adb_interface)
+                .filter_map(|device| device.serial.as_deref())
+                .take(8)
+            {
+                if !android.iter().any(|device| device.id == serial)
+                    && let Ok(Some(device)) = omnirecovery::android_usb::retry_physical_usb(serial)
+                {
+                    android.push(device);
+                }
+            }
+        }
+        android
+    };
     let ios_error = ios.as_ref().err().map(ToString::to_string);
     let usb_error = usb.as_ref().err().cloned();
-    let phones = merge_phones(
-        usb.unwrap_or_default(),
-        android.unwrap_or_default(),
-        ios.unwrap_or_default(),
-    );
+    let phones = merge_phones(usb.unwrap_or_default(), android, ios.unwrap_or_default());
     PhoneInventory {
         phones,
         android_error,
@@ -738,7 +757,7 @@ mod mac {
     pub(super) fn usb() -> Result<Vec<UsbDevice>, String> {
         let devices = plist(
             "/usr/sbin/ioreg",
-            &["-a", "-r", "-c", "IOUSBHostDevice", "-d", "1"],
+            &["-l", "-a", "-r", "-c", "IOUSBHostDevice", "-d", "2"],
             Duration::from_secs(2),
         )?;
         let rows = devices
@@ -755,8 +774,24 @@ mod mac {
                 let vendor = text(row, "USB Vendor Name")
                     .unwrap_or("Unknown vendor")
                     .trim();
-                let platform = phone_platform(name, vendor, integer(row, "idVendor"));
+                let adb_interface = row
+                    .get("IORegistryEntryChildren")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_dictionary)
+                    .any(|interface| {
+                        integer(interface, "bInterfaceClass") == Some(0xff)
+                            && integer(interface, "bInterfaceSubClass") == Some(0x42)
+                            && integer(interface, "bInterfaceProtocol") == Some(1)
+                    });
+                let platform = if adb_interface {
+                    "Android"
+                } else {
+                    phone_platform(name, vendor, integer(row, "idVendor"))
+                };
                 Some(UsbDevice {
+                    adb_interface,
                     name: name.into(),
                     vendor: vendor.into(),
                     platform,
@@ -818,6 +853,8 @@ mod tests {
             vendor: "Xiaomi".into(),
             platform: "Android",
             serial: Some("PHONE1".into()),
+            #[cfg(target_os = "macos")]
+            adb_interface: true,
         };
         let raw = merge_phones(vec![physical()], Vec::new(), Vec::new());
         assert_eq!(raw[0].state, "usb_detected");

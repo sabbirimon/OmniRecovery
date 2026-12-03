@@ -37,7 +37,7 @@ pub struct FatExportReport {
     pub matches_expected: bool,
 }
 
-struct FatVolume {
+pub(crate) struct FatVolume {
     offset: u64,
     cluster_bytes: u64,
     data_start: u64,
@@ -57,6 +57,29 @@ fn u32_at(bytes: &[u8], index: usize) -> u32 {
 fn read_at(file: &mut File, offset: u64, buffer: &mut [u8]) -> io::Result<()> {
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(buffer)
+}
+
+fn short_name(entry: &[u8; 32]) -> String {
+    let mut name = entry[..11].to_vec();
+    if name[0] == 0xe5 {
+        name[0] = b'_';
+    }
+    name.iter_mut().for_each(|b| {
+        if !b.is_ascii_graphic() && *b != b' ' {
+            *b = b'_';
+        }
+    });
+    let base = std::str::from_utf8(&name[..8])
+        .expect("ASCII short name")
+        .trim_end();
+    let ext = std::str::from_utf8(&name[8..])
+        .expect("ASCII short extension")
+        .trim_end();
+    if ext.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base}.{ext}")
+    }
 }
 
 impl FatVolume {
@@ -140,12 +163,22 @@ impl FatVolume {
     }
 
     fn deleted_files(&self, file: &mut File) -> io::Result<Vec<DeletedFatFile>> {
-        let mut queue = vec![self.root];
+        self.collect_entries(file, None, None)
+    }
+
+    fn collect_entries(
+        &self,
+        file: &mut File,
+        mut hidden: Option<&mut Vec<DeletedFatFile>>,
+        mut existing: Option<&mut Vec<DeletedFatFile>>,
+    ) -> io::Result<Vec<DeletedFatFile>> {
+        let track_paths = existing.is_some() || hidden.is_some();
+        let mut queue = vec![(self.root, false, String::new())];
         let mut visited = BTreeSet::new();
         let mut live_starts = BTreeSet::new();
         let mut candidates = Vec::new();
         let mut data = vec![0; self.cluster_bytes as usize];
-        while let Some(mut cluster) = queue.pop() {
+        while let Some((mut cluster, hidden_parent, parent)) = queue.pop() {
             let mut end_entries = false;
             loop {
                 if !self.valid_cluster(cluster)
@@ -183,24 +216,7 @@ impl FatVolume {
                                 if candidates.len() >= MAX_CANDIDATES {
                                     return Err(invalid("FAT32 deleted entry limit exceeded"));
                                 }
-                                let mut name = entry[..11].to_vec();
-                                name[0] = b'_';
-                                name.iter_mut().for_each(|b| {
-                                    if !b.is_ascii_graphic() && *b != b' ' {
-                                        *b = b'_';
-                                    }
-                                });
-                                let base = std::str::from_utf8(&name[..8])
-                                    .expect("ASCII short name")
-                                    .trim_end();
-                                let ext = std::str::from_utf8(&name[8..])
-                                    .expect("ASCII short extension")
-                                    .trim_end();
-                                let observed_short_name = if ext.is_empty() {
-                                    base.to_owned()
-                                } else {
-                                    format!("{base}.{ext}")
-                                };
+                                let observed_short_name = format!("{parent}{}", short_name(entry));
                                 candidates.push(DeletedFatFile {
                                     directory_entry_offset: start + index as u64 * 32,
                                     observed_short_name,
@@ -217,7 +233,35 @@ impl FatVolume {
                                         "FAT32 directory traversal limit exceeded",
                                     ));
                                 }
-                                queue.push(first);
+                                if parent.len() >= 4096 {
+                                    return Err(invalid("FAT32 directory path limit exceeded"));
+                                }
+                                queue.push((
+                                    first,
+                                    hidden_parent || attr & 2 != 0,
+                                    if track_paths {
+                                        format!("{parent}{}/", short_name(entry))
+                                    } else {
+                                        String::new()
+                                    },
+                                ));
+                            } else if length > 0
+                                && let Some(entries) = if attr & 2 != 0 || hidden_parent {
+                                    hidden.as_deref_mut()
+                                } else {
+                                    existing.as_deref_mut()
+                                }
+                            {
+                                if entries.len() >= MAX_CANDIDATES {
+                                    return Err(invalid("FAT32 allocated entry limit exceeded"));
+                                }
+                                entries.push(DeletedFatFile {
+                                    directory_entry_offset: start + index as u64 * 32,
+                                    observed_short_name: format!("{parent}{}", short_name(entry)),
+                                    first_cluster: first,
+                                    assumed_data_offset: self.data_offset(first),
+                                    length,
+                                });
                             }
                         }
                     }
@@ -243,6 +287,61 @@ impl FatVolume {
         });
         candidates.sort_unstable_by_key(|candidate| candidate.directory_entry_offset);
         Ok(candidates)
+    }
+}
+
+// The caller holds a verified, immutable staging copy for the entire batch.
+pub(crate) fn staged_candidates(
+    file: &mut File,
+    volume_end: u64,
+    offset: u64,
+    include_hidden: bool,
+    include_existing: bool,
+) -> io::Result<(
+    FatVolume,
+    Vec<DeletedFatFile>,
+    Vec<DeletedFatFile>,
+    Vec<DeletedFatFile>,
+)> {
+    let volume = FatVolume::read(file, volume_end, offset)?;
+    let mut hidden = Vec::new();
+    let mut existing = Vec::new();
+    let deleted = volume.collect_entries(
+        file,
+        include_hidden.then_some(&mut hidden),
+        include_existing.then_some(&mut existing),
+    )?;
+    Ok((volume, deleted, hidden, existing))
+}
+
+impl FatVolume {
+    pub(crate) fn copy_allocated(
+        &self,
+        file: &mut File,
+        mut cluster: u32,
+        mut remaining: u64,
+        mut out: impl Write,
+        mut progress: impl FnMut(u64, u64),
+    ) -> io::Result<()> {
+        let total = remaining;
+        progress(0, total);
+        let mut visited = BTreeSet::new();
+        let mut buf = vec![0; self.cluster_bytes as usize];
+        while remaining > 0 {
+            if !self.valid_cluster(cluster) || !visited.insert(cluster) || self.next(cluster) == 0 {
+                return Err(invalid("invalid FAT32 allocation chain"));
+            }
+            let bytes = remaining.min(self.cluster_bytes) as usize;
+            read_at(file, self.data_offset(cluster), &mut buf[..bytes])?;
+            out.write_all(&buf[..bytes])?;
+            remaining -= bytes as u64;
+            progress(total - remaining, total);
+            cluster = self.next(cluster);
+        }
+        if cluster < END_CHAIN {
+            return Err(invalid("FAT32 chain length differs from directory size"));
+        }
+        Ok(())
     }
 }
 

@@ -19,6 +19,118 @@ pub(super) struct Model {
     token: Option<String>,
 }
 
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct WorkerPermissions {
+    verify_outputs: bool,
+    lookup_reference: bool,
+}
+
+enum Receipt {
+    File(PathBuf, String),
+    Capture(PathBuf, usize),
+}
+
+fn check_receipts(receipts: &[Receipt]) -> Value {
+    let mut checked = 0;
+    let mut failures = Vec::new();
+    for receipt in receipts {
+        let (path, result) = match receipt {
+            Receipt::File(path, expected) => (
+                path,
+                omnirecovery::verify_file(path)
+                    .map_err(error)
+                    .and_then(|file| {
+                        if file.sha256 == *expected {
+                            Ok(1)
+                        } else {
+                            Err("SHA-256 mismatch".into())
+                        }
+                    }),
+            ),
+            Receipt::Capture(path, count) => (
+                path,
+                omnirecovery::verify_acquisition(path)
+                    .map(|_| *count)
+                    .map_err(error),
+            ),
+        };
+        match result {
+            Ok(n) => checked += n,
+            Err(reason) => failures.push(json!({"entry":path.file_name(),"reason":reason})),
+        }
+    }
+    json!({"status":if failures.is_empty() {"verified"} else {"verification_failed"}, "copies":checked,"failures":failures})
+}
+
+fn investigation_steps(image: bool, recover: bool) -> &'static [&'static str] {
+    if image && recover {
+        &["deleted_filesystem_media", "validated_media"]
+    } else if image {
+        &["validated_media", "fat32_deleted_at_offset_zero"]
+    } else {
+        &[
+            "shared_files",
+            "hidden_files",
+            "shared_trash",
+            "encrypted_names",
+        ]
+    }
+}
+
+fn validated_selection(checks: Vec<String>, allowed: &[&str]) -> Result<Vec<String>, String> {
+    if checks.is_empty()
+        || checks.len() > allowed.len()
+        || checks
+            .iter()
+            .enumerate()
+            .any(|(i, v)| !allowed.contains(&v.as_str()) || checks[..i].contains(v))
+    {
+        return Err("Choose distinct supported checks for the current source.".into());
+    }
+    Ok(checks)
+}
+
+fn plan_investigation(
+    allowed: &[&str],
+    model: Option<Model>,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let standard = || allowed.iter().map(|s| s.to_string()).collect();
+    let Some(model) = model else {
+        return Ok((standard(), None));
+    };
+    let token = model.token.map(Zeroizing::new);
+    match omnirecovery::investigation_plan(
+        &model.name,
+        model.endpoint.as_deref(),
+        token.as_ref().map(|s| s.as_str()),
+        allowed,
+    ) {
+        Ok(plan) => Ok((plan, None)),
+        Err(e) if model.endpoint.is_none() => Ok((standard(), Some(e.to_string()))),
+        Err(e) => Err(error(e)),
+    }
+}
+
+#[tauri::command]
+pub(super) async fn preview_investigation_plan(
+    image: bool,
+    recover: bool,
+    model: Option<Model>,
+) -> Result<Value, String> {
+    work(move || {
+        let (checks, warning) = plan_investigation(investigation_steps(image, recover), model)?;
+        Ok(json!({"checks":checks,"warning":warning}))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn list_local_investigation_models()
+-> Result<Vec<omnirecovery::LocalModel>, String> {
+    work(|| omnirecovery::installed_local_models().map_err(error)).await
+}
+
 #[tauri::command]
 pub(super) async fn run_investigation(
     app: AppHandle,
@@ -27,6 +139,8 @@ pub(super) async fn run_investigation(
     target: Target,
     model: Option<Model>,
     recover: bool,
+    approved_checks: Option<Vec<String>>,
+    workers: Option<WorkerPermissions>,
 ) -> Result<Value, String> {
     let image = match &target {
         Target::Image => Some(selected(&state, Source::Image)?),
@@ -50,33 +164,161 @@ pub(super) async fn run_investigation(
         let Some(folder) = picked(dialog)? else {
             return Ok(Value::Null);
         };
-        let allowed: &[&str] = if image.is_some() {
-            &["validated_media", "fat32_deleted_at_offset_zero"]
-        } else {
-            &[
-                "shared_files",
-                "hidden_files",
-                "shared_trash",
-                "encrypted_names",
-            ]
-        };
-        let plan = if let Some(model) = model {
-            let token = model.token.map(Zeroizing::new);
-            omnirecovery::investigation_plan(
-                &model.name,
-                model.endpoint.as_deref(),
-                token.as_ref().map(|s| s.as_str()),
-                allowed,
-            )
-            .map_err(error)?
-        } else {
-            allowed.iter().map(|s| s.to_string()).collect()
-        };
         workflows::tracked(&app, "assisted_investigation", || {
-            execute(&target, image.as_deref(), &folder, &plan, recover)
+            run_approved(
+                &target,
+                image.as_deref(),
+                &folder,
+                model,
+                recover,
+                approved_checks,
+                workers.unwrap_or_default(),
+            )
         })
     })
     .await
+}
+
+fn run_approved(
+    target: &Target,
+    image: Option<&Path>,
+    folder: &Path,
+    model: Option<Model>,
+    recover: bool,
+    approved_checks: Option<Vec<String>>,
+    workers: WorkerPermissions,
+) -> Result<Value, String> {
+    let automated_local =
+        approved_checks.is_none() && model.as_ref().is_some_and(|m| m.endpoint.is_none());
+    if (workers.verify_outputs || workers.lookup_reference) && !automated_local
+        || workers.verify_outputs && !recover
+    {
+        return Err("Follow-up workers require an automatic local-model run. Output verification also requires saving copies.".into());
+    }
+    let allowed = investigation_steps(image.is_some(), recover);
+    let local_model = model
+        .as_ref()
+        .filter(|m| m.endpoint.is_none())
+        .map(|m| m.name.clone());
+    let (plan, planning_error) = match approved_checks {
+        Some(checks) => (validated_selection(checks, allowed)?, None),
+        None => plan_investigation(allowed, model)?,
+    };
+    let mut receipts = Vec::new();
+    let mut result = execute_inner(
+        target,
+        image,
+        folder,
+        &plan,
+        recover,
+        workers.verify_outputs.then_some(&mut receipts),
+    )?;
+    if let Some(name) = local_model {
+        let mut review = json!({"model":name,"provider":"ollama_loopback","executed_checks":plan});
+        if let Some(reason) = planning_error {
+            review["status"] = json!("built_in_fallback");
+            review["message"] = json!(reason);
+        } else {
+            let checks = result["checks"]
+                .as_array()
+                .ok_or("Missing investigation summary")?;
+            let counts = omnirecovery::InvestigationCounts {
+                disk_image: image.is_some(),
+                checks_with_matches: checks
+                    .iter()
+                    .filter(|s| s["matches"].as_u64().is_some_and(|n| n > 0))
+                    .count(),
+                incomplete_checks: checks.iter().filter(|s| s["partial"] == true).count(),
+                unavailable_checks: checks
+                    .iter()
+                    .filter(|s| s["status"] == "unavailable")
+                    .count(),
+                verified_copies: result["verified_copies"].as_u64().unwrap_or_default(),
+            };
+            match follow_up(&name, &counts, &workers, &receipts) {
+                Ok((field, value)) => {
+                    review["status"] = json!(if field == "jobs" {
+                        "workers_ran"
+                    } else {
+                        "reviewed"
+                    });
+                    review[field] = value;
+                }
+                Err(e) => {
+                    review["status"] = json!("review_unavailable");
+                    review["message"] = json!(e.to_string());
+                }
+            }
+            review["counts"] = json!(counts);
+        }
+        // The primary investigation has already been committed. Losing the
+        // advisory sidecar must never invalidate completed recovery work.
+        let output = Path::new(
+            result["output"]
+                .as_str()
+                .ok_or("Missing output directory")?,
+        );
+        review["permissions"] = json!(workers);
+        let saved = (|| -> std::io::Result<()> {
+            let mut file = tempfile::NamedTempFile::new_in(output)?;
+            serde_json::to_writer_pretty(file.as_file_mut(), &review)?;
+            file.persist_noclobber(output.join("local-model-review.json"))?;
+            Ok(())
+        })();
+        if saved.is_err() {
+            review["save_warning"] =
+                json!("Could not save the model review beside investigation.json.");
+        }
+        result["assistant"] = review;
+    }
+    Ok(result)
+}
+
+fn follow_up(
+    model: &str,
+    counts: &omnirecovery::InvestigationCounts,
+    permissions: &WorkerPermissions,
+    receipts: &[Receipt],
+) -> std::io::Result<(&'static str, Value)> {
+    let mut available = Vec::new();
+    if permissions.verify_outputs && counts.verified_copies > 0 {
+        available.push("verify_outputs");
+    }
+    if permissions.lookup_reference {
+        available.push("lookup_reference");
+    }
+    if available.is_empty() {
+        let priorities = omnirecovery::local_investigation_review(model, counts)?;
+        return Ok(("priorities", json!(priorities)));
+    }
+    let assignments = omnirecovery::local_worker_plan(model, counts, &available)?;
+    let mut jobs = Vec::new();
+    for worker in assignments {
+        let outcome = match worker.as_str() {
+            "verify_outputs" if permissions.verify_outputs => check_receipts(receipts),
+            "lookup_reference" if permissions.lookup_reference => {
+                let topic = if counts.disk_image {
+                    "recovery"
+                } else {
+                    "android"
+                };
+                match omnirecovery::composer::reference(topic) {
+                    Ok(reference) => {
+                        let status = if reference["live"] == true {
+                            "live_reference"
+                        } else {
+                            "saved_note"
+                        };
+                        json!({"status":status,"reference":reference})
+                    }
+                    Err(e) => json!({"status":"unavailable","reason":e.to_string()}),
+                }
+            }
+            _ => return Err(std::io::Error::other("Unsupported worker assignment.")),
+        };
+        jobs.push(json!({"worker":worker,"outcome":outcome}));
+    }
+    Ok(("jobs", json!(jobs)))
 }
 
 fn execute(
@@ -85,6 +327,17 @@ fn execute(
     folder: &Path,
     plan: &[String],
     recover: bool,
+) -> Result<Value, String> {
+    execute_inner(target, image, folder, plan, recover, None)
+}
+
+fn execute_inner(
+    target: &Target,
+    image: Option<&Path>,
+    folder: &Path,
+    plan: &[String],
+    recover: bool,
+    mut receipts: Option<&mut Vec<Receipt>>,
 ) -> Result<Value, String> {
     let stage = tempfile::Builder::new()
         .prefix("OmniRecovery-investigation-")
@@ -119,26 +372,70 @@ fn execute(
         let detail = match (target, step.as_str()) {
             (Target::Image, "validated_media") => {
                 let path = image.ok_or("Select a disk image.")?;
-                let scan = omnirecovery::scan(path).map_err(error)?;
-                if recover {
-                    for finding in &scan.findings {
-                        let filename =
-                            format!("offset-{}.{:?}", finding.offset, finding.media_type)
-                                .to_lowercase();
-                        omnirecovery::export_recovery(
-                            path,
-                            &scan.source_sha256,
-                            finding.media_type,
-                            finding.offset,
-                            finding.length,
-                            &finding.sha256,
-                            &stage.path().join(filename),
-                        )
-                        .map_err(error)?;
-                        saved += 1;
+                match omnirecovery::scan(path) {
+                    Ok(scan) => {
+                        let mut saved_signatures = 0;
+                        let mut failure = None;
+                        if recover {
+                            for finding in &scan.findings {
+                                let filename =
+                                    format!("offset-{}.{:?}", finding.offset, finding.media_type)
+                                        .to_lowercase();
+                                match omnirecovery::export_recovery(
+                                    path,
+                                    &scan.source_sha256,
+                                    finding.media_type,
+                                    finding.offset,
+                                    finding.length,
+                                    &finding.sha256,
+                                    &stage.path().join(&filename),
+                                ) {
+                                    Ok(_) => {
+                                        if let Some(list) = receipts.as_deref_mut() {
+                                            list.push(Receipt::File(
+                                                stage.path().join(&filename),
+                                                finding.sha256.clone(),
+                                            ));
+                                        }
+                                        saved += 1;
+                                        saved_signatures += 1;
+                                    }
+                                    Err(e) => {
+                                        failure = Some(e.to_string());
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        json!({"matches":scan.findings.len(),"saved":saved_signatures,"export_error":failure,
+                            "partial":failure.is_some() || !scan.observed_ranges_fully_scanned || scan.candidate_limit_reached || scan.validation_budget_reached,"report":scan})
                     }
+                    Err(e) => json!({"status":"unavailable","reason":e.to_string()}),
                 }
-                json!({"matches":scan.findings.len(),"report":scan})
+            }
+            (Target::Image, "deleted_filesystem_media") if recover => {
+                let path = image.ok_or("Select a disk image.")?;
+                match omnirecovery::recover_deleted_batch(path, stage.path(), "media", None, 512) {
+                    Ok(report) => {
+                        let available = report.volumes.iter().any(|v| v.engine != "none");
+                        if report.recovered > 0
+                            && let Some(list) = receipts.as_deref_mut()
+                        {
+                            list.push(Receipt::Capture(report.output.clone(), report.recovered));
+                        }
+                        saved += report.recovered;
+                        json!({
+                            "matches": available.then_some(report.recovered + report.skipped),
+                            "partial":report.partial,
+                            "status":if available { None } else { Some("unavailable") },
+                            "saved_candidates":report.recovered, "skipped_candidates":report.skipped,
+                            "output":report.output.file_name().and_then(|s| s.to_str()), "volumes":report.volumes,
+                            "source_sha256":report.source_sha256,
+                            "interpretation":"Deleted records name these candidates. Hashes verify the saved bytes; reused clusters can contain different content."
+                        })
+                    }
+                    Err(e) => json!({"status":"unavailable","reason":e.to_string()}),
+                }
             }
             (Target::Image, "fat32_deleted_at_offset_zero") => {
                 match omnirecovery::scan_fat32_deleted(image.ok_or("Select a disk image.")?, 0) {
@@ -153,6 +450,7 @@ fn execute(
                 let mut results = vec![];
                 let mut matches = 0;
                 let mut partial = false;
+                let mut examined = 0;
                 for (volume, reports) in &phone_scans {
                     let result = match reports
                         .as_ref()
@@ -165,35 +463,47 @@ fn execute(
                             continue;
                         }
                     };
+                    examined += 1;
                     partial |= result.partial;
                     matches += result.entries.len();
                     let mut copies = vec![];
                     if recover && step == "shared_trash" {
                         for entry in &result.entries {
                             let name = format!("trash-{saved:06}.bin");
-                            let file = omnirecovery::export_volume_file(
+                            match omnirecovery::export_volume_file(
                                 *transport,
                                 id,
                                 volume,
                                 &entry.path,
                                 &stage.path().join(&name),
-                            )
-                            .map_err(error)?;
-                            copies.push(
-                                json!({"original":entry.path,"saved":name,"sha256":file.sha256}),
-                            );
-                            saved += 1;
+                            ) {
+                                Ok(file) => {
+                                    if let Some(list) = receipts.as_deref_mut() {
+                                        list.push(Receipt::File(
+                                            stage.path().join(&name),
+                                            file.sha256.clone(),
+                                        ));
+                                    }
+                                    copies.push(json!({"original":entry.path,"saved":name,"sha256":file.sha256}));
+                                    saved += 1;
+                                }
+                                Err(e) => {
+                                    partial = true;
+                                    copies
+                                        .push(json!({"original":entry.path,"error":e.to_string()}));
+                                }
+                            }
                         }
                     }
                     results.push(json!({"volume":volume,"inventory":result,"copies":copies}));
                 }
-                json!({"matches":matches,"report":{"partial":partial,"volumes":results}})
+                json!({"matches":(examined > 0).then_some(matches),"status":if examined == 0 {Some("unavailable")} else {None}, "report":{"partial":partial || examined == 0,"volumes":results}})
             }
             _ => return Err("Invalid investigation step.".into()),
         };
         checks.push(json!({"check":step,"detail":detail}));
     }
-    let summary:Vec<_>=checks.iter().map(|s|json!({"check":s["check"],"matches":s["detail"]["matches"],"status":s["detail"]["status"],"partial":s["detail"]["report"]["partial"]})).collect();
+    let summary:Vec<_>=checks.iter().map(|s|json!({"check":s["check"],"matches":s["detail"]["matches"],"status":s["detail"]["status"],"partial":s["detail"].get("partial").unwrap_or(&s["detail"]["report"]["partial"])})).collect();
     let source = match target {
         Target::Image => image.ok_or("Select a disk image.")?.display().to_string(),
         Target::Android { id, .. } => id.clone(),
@@ -209,6 +519,232 @@ fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_selection_only_runs_supported_distinct_source_checks() {
+        let allowed = investigation_steps(true, false);
+        assert_eq!(
+            validated_selection(vec!["validated_media".into()], allowed).unwrap(),
+            ["validated_media"]
+        );
+        for invalid in [
+            vec![],
+            vec!["shared_trash".into()],
+            vec!["validated_media".into(), "validated_media".into()],
+        ] {
+            assert!(validated_selection(invalid, allowed).is_err());
+        }
+    }
+    #[test]
+    fn worker_grants_require_the_appropriate_mode_and_saving_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (model, approved, recover, verify, lookup) in [
+            (None, None, true, false, true),
+            (
+                Some(Model {
+                    name: "local".into(),
+                    endpoint: None,
+                    token: None,
+                }),
+                None,
+                false,
+                true,
+                false,
+            ),
+            (
+                Some(Model {
+                    name: "local".into(),
+                    endpoint: None,
+                    token: None,
+                }),
+                Some(vec!["validated_media".into()]),
+                true,
+                true,
+                false,
+            ),
+            (
+                Some(Model {
+                    name: "remote".into(),
+                    endpoint: Some("https://example.invalid".into()),
+                    token: None,
+                }),
+                None,
+                true,
+                false,
+                true,
+            ),
+        ] {
+            assert!(
+                run_approved(
+                    &Target::Image,
+                    None,
+                    tmp.path(),
+                    model,
+                    recover,
+                    approved,
+                    WorkerPermissions {
+                        verify_outputs: verify,
+                        lookup_reference: lookup
+                    }
+                )
+                .unwrap_err()
+                .contains("workers require")
+            );
+        }
+        assert_eq!(tmp.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn verification_detects_changed_and_missing_outputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("artifact");
+        fs::write(&path, b"original").unwrap();
+        let receipt = [Receipt::File(
+            path.clone(),
+            omnirecovery::verify_file(&path).unwrap().sha256,
+        )];
+        assert_eq!(check_receipts(&receipt)["copies"], 1);
+        fs::write(&path, b"modified").unwrap();
+        assert_eq!(check_receipts(&receipt)["status"], "verification_failed");
+        fs::remove_file(path).unwrap();
+        assert_eq!(check_receipts(&receipt)["copies"], 0);
+    }
+
+    #[test]
+    #[ignore = "requires Python 3, an installed Ollama model and public manual access"]
+    fn local_model_recovers_deleted_png_and_delegates_workers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let generator = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/recovery-acceptance.py");
+        let setup = r#"import sys,runpy
+from pathlib import Path
+fixture=runpy.run_path(sys.argv[1])
+root=Path(sys.argv[2])
+original=fixture['png'](bytes([2,4,8]))
+(root/'original.png').write_bytes(original)
+fixture['deleted_volume'](root/'deleted.dd',original)"#;
+        assert!(
+            std::process::Command::new("python3")
+                .arg("-c")
+                .arg(setup)
+                .arg(generator)
+                .arg(tmp.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let source = tmp.path().join("deleted.dd");
+        let original = fs::read(tmp.path().join("original.png")).unwrap();
+        let model = Model {
+            name: std::env::var("OMNIRECOVERY_QA_MODEL").unwrap(),
+            endpoint: None,
+            token: None,
+        };
+        let report = run_approved(
+            &Target::Image,
+            Some(&source),
+            tmp.path(),
+            Some(model),
+            true,
+            None,
+            WorkerPermissions {
+                verify_outputs: true,
+                lookup_reference: true,
+            },
+        )
+        .unwrap();
+        let folder = Path::new(report["output"].as_str().unwrap());
+        let saved: Value =
+            serde_json::from_slice(&fs::read(folder.join("investigation.json")).unwrap()).unwrap();
+        let deleted = saved["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["check"] == "deleted_filesystem_media")
+            .unwrap();
+        let data = folder
+            .join(deleted["detail"]["output"].as_str().unwrap())
+            .join("data");
+        let analysis: Value =
+            serde_json::from_slice(&fs::read(data.join("omnirecovery-analysis.json")).unwrap())
+                .unwrap();
+        let record = analysis["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["provenance"] == "deleted_record" && r["saved"].is_string())
+            .unwrap();
+        assert_eq!(
+            fs::read(data.join(record["saved"].as_str().unwrap())).unwrap(),
+            original
+        );
+        let review: Value =
+            serde_json::from_slice(&fs::read(folder.join("local-model-review.json")).unwrap())
+                .unwrap();
+        assert_eq!(review, report["assistant"]);
+        assert_eq!(review["status"], "workers_ran", "{review}");
+        let jobs = review["jobs"].as_array().unwrap();
+        let outcome =
+            |worker: &str| &jobs.iter().find(|j| j["worker"] == worker).unwrap()["outcome"];
+        assert_eq!(outcome("verify_outputs")["status"], "verified");
+        assert_eq!(
+            outcome("verify_outputs")["copies"],
+            report["verified_copies"]
+        );
+        assert_eq!(outcome("lookup_reference")["status"], "live_reference");
+        eprintln!(
+            "{} recovered the deleted PNG; {} copies independently verified; {} fetched.",
+            review["model"],
+            report["verified_copies"],
+            outcome("lookup_reference")["reference"]["title"]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a specifically selected authorized USB phone and installed Ollama model"]
+    fn local_model_scans_authorized_phone_without_exports_or_network_workers() {
+        let output = tempfile::tempdir().unwrap();
+        let model = Model {
+            name: std::env::var("OMNIRECOVERY_QA_MODEL").unwrap(),
+            endpoint: None,
+            token: None,
+        };
+        let target = Target::Android {
+            transport: omnirecovery::Transport::Android,
+            id: std::env::var("OMNIRECOVERY_QA_PHONE").unwrap(),
+        };
+        let report = run_approved(
+            &target,
+            None,
+            output.path(),
+            Some(model),
+            false,
+            None,
+            WorkerPermissions::default(),
+        )
+        .unwrap();
+        let review = &report["assistant"];
+        assert_eq!(review["status"], "reviewed", "{}", review["message"]);
+        assert_eq!(report["verified_copies"], 0);
+        assert!(review["jobs"].is_null());
+        for step in investigation_steps(false, false) {
+            let check = report["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["check"] == *step)
+                .unwrap();
+            assert!(
+                check["matches"].is_number(),
+                "Unavailable phone check: {step}"
+            );
+        }
+        let folder = Path::new(report["output"].as_str().unwrap());
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
+        eprintln!(
+            "All four phone checks returned measurements. Incomplete checks: {}. Saved copies: 0.",
+            review["counts"]["incomplete_checks"]
+        );
+    }
+
     #[test]
     fn automatic_recovery_creates_verified_file_and_report() {
         let tmp = tempfile::tempdir().unwrap();

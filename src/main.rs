@@ -29,6 +29,22 @@ enum Command {
 
 #[derive(Subcommand)]
 enum EvidenceCommand {
+    /// Export verified encoded previews from a copied Android MiniThumbFile v3 cache.
+    RecoverThumbdataV3 {
+        source: PathBuf,
+        destination: PathBuf,
+    },
+    /// Recover earlier MediaStore records from a previously acquired Android database and its WAL.
+    RecoverAndroidMediaHistory {
+        database: PathBuf,
+        wal: PathBuf,
+        destination: PathBuf,
+    },
+    /// Extract media that survives in an earlier Android export or an unencrypted iOS backup.
+    RecoverPhoneBackupMedia {
+        source: PathBuf,
+        destination: PathBuf,
+    },
     /// Inspect supported databases and collector reports in an acquired Android or iOS export.
     AnalyzeMobileExport {
         source: PathBuf,
@@ -63,6 +79,33 @@ enum EvidenceCommand {
         #[arg(long)]
         script_sha256: String,
     },
+    /// Scan a raw disk or volume image for existing, deleted, hidden and signature-found media.
+    ScanCombinedMedia {
+        image: PathBuf,
+        destination: PathBuf,
+        #[arg(long, default_value = "media", value_parser = ["media","photos","videos","audio"])]
+        filter: String,
+        /// Omit allocated files in known hidden paths from filesystem collection.
+        #[arg(long)]
+        exclude_hidden: bool,
+        #[arg(long, default_value_t = 512)]
+        sector_size: u32,
+    },
+    /// Recover candidates named by deleted directory entries across a raw disk or volume image.
+    RecoverDeletedBatch {
+        image: PathBuf,
+        destination: PathBuf,
+        #[arg(long, default_value = "media", value_parser = ["media","photos","videos","audio","all"])]
+        filter: String,
+        /// Include reachable allocated hidden media and tag its provenance separately.
+        #[arg(long)]
+        include_hidden: bool,
+        /// Filesystem start in bytes. Omit to inspect detected partitions.
+        #[arg(long)]
+        volume_offset: Option<u64>,
+        #[arg(long, default_value_t = 512)]
+        sector_size: u32,
+    },
     /// List deleted files using the installed Sleuth Kit fls against a raw image copy.
     TskDeleted {
         image: PathBuf,
@@ -94,6 +137,9 @@ enum EvidenceCommand {
     PhotorecCarve {
         image: PathBuf,
         destination: PathBuf,
+        /// Limit signatures and recovered outputs to this file family.
+        #[arg(long, default_value = "all", value_parser = ["all","media","photos","videos","audio","pdf","zip","doc","gif","tif","psd","mp3","flac","ogg","7z","rar"])]
+        format: String,
     },
     /// Scan a raw image with bulk_extractor, Foremost or Scalpel.
     AnalyzeImage {
@@ -209,11 +255,28 @@ enum EvidenceCommand {
 #[derive(Subcommand)]
 enum DeviceCommand {
     /// List available Android MTP or trusted iOS file-sharing devices.
-    PortableDevices { #[arg(value_enum)] transport: omnirecovery::PortableTransport },
+    PortableDevices {
+        #[arg(value_enum)]
+        transport: omnirecovery::PortableTransport,
+    },
     /// List a device folder (empty folder ID selects its root).
-    PortableList { #[arg(value_enum)] transport: omnirecovery::PortableTransport, device: String, #[arg(default_value="")] folder:String },
+    PortableList {
+        #[arg(value_enum)]
+        transport: omnirecovery::PortableTransport,
+        device: String,
+        #[arg(default_value = "")]
+        folder: String,
+    },
     /// Save an exposed file to a new local path and hash the downloaded bytes.
-    PortableSave { #[arg(value_enum)] transport: omnirecovery::PortableTransport, device:String, file:String, target:PathBuf, #[arg(long)] expected_bytes:Option<u64> },
+    PortableSave {
+        #[arg(value_enum)]
+        transport: omnirecovery::PortableTransport,
+        device: String,
+        file: String,
+        target: PathBuf,
+        #[arg(long)]
+        expected_bytes: Option<u64>,
+    },
     /// Diagnose installed mobile helpers and USB debugging authorization.
     DeviceDoctor {
         /// Include local installation paths and phone identifiers in diagnostic JSON.
@@ -269,6 +332,9 @@ enum DeviceCommand {
         destination: PathBuf,
         #[arg(long, value_enum, default_value = "shared")]
         android_scope: AndroidScope,
+        /// Collect the most complete supported logical phone capture with a verification receipt.
+        #[arg(long, conflicts_with = "android_scope")]
+        forensic: bool,
     },
     /// List files from a live Android category without copying their contents.
     BrowseAndroid {
@@ -281,6 +347,31 @@ enum DeviceCommand {
         #[arg(long)]
         folder: Option<String>,
     },
+    /// Recover checksummed Gallery2 previews directly from a selected Android shared-storage region.
+    RecoverLiveGalleryCache {
+        id: String,
+        region_path: String,
+        destination: PathBuf,
+        #[arg(long, value_enum, default_value = "android")]
+        transport: Transport,
+    },
+    /// Find retained photos, videos and audio. A known SHA-256 and length can identify renamed copies.
+    FindAndroidMediaCopies {
+        id: String,
+        #[arg(long, value_enum, default_value = "android")]
+        transport: Transport,
+        #[arg(long, default_value = "internal")]
+        volume: String,
+        /// Recursively search only this relative shared folder.
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, requires = "bytes")]
+        sha256: Option<String>,
+        #[arg(long, requires = "sha256")]
+        bytes: Option<u64>,
+    },
     /// Copy a single shared Android file to a new local destination and verify it.
     ExportAndroidFile {
         id: String,
@@ -288,6 +379,13 @@ enum DeviceCommand {
         destination: PathBuf,
         #[arg(long, value_enum, default_value = "android")]
         transport: Transport,
+        #[arg(long, default_value = "internal")]
+        volume: String,
+        /// Refuse to save a copy that differs from an earlier finding.
+        #[arg(long)]
+        expected_sha256: Option<String>,
+        #[arg(long)]
+        expected_bytes: Option<u64>,
     },
     /// Create an encrypted archive from selected shared folders on an authorized USB phone.
     BackupAndroid {
@@ -508,9 +606,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // libmtp writes informational messages to C stdout, including during enumeration.
     // Keep those on stderr and preserve the original descriptor exclusively for JSON.
     #[cfg(unix)]
-    let mut output: Box<dyn Write> = if matches!(&command,
-        Command::Device(DeviceCommand::PortableDevices { .. } | DeviceCommand::PortableList { .. } | DeviceCommand::PortableSave { .. }))
-    {
+    let mut output: Box<dyn Write> = if matches!(
+        &command,
+        Command::Device(
+            DeviceCommand::PortableDevices { .. }
+                | DeviceCommand::PortableList { .. }
+                | DeviceCommand::PortableSave { .. }
+        )
+    ) {
         use std::os::fd::AsFd;
         let json = std::fs::File::from(io::stdout().as_fd().try_clone_to_owned()?);
         if unsafe { libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) } == -1 {
@@ -523,9 +626,58 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(unix))]
     let mut output = io::stdout().lock();
     match command {
-        Command::Device(DeviceCommand::PortableDevices{transport}) => serde_json::to_writer_pretty(&mut output,&transport.devices()?)?,
-        Command::Device(DeviceCommand::PortableList{transport, device, folder}) => serde_json::to_writer_pretty(&mut output,&transport.list(&device,&folder)?)?,
-        Command::Device(DeviceCommand::PortableSave{transport, device, file, target,expected_bytes}) => serde_json::to_writer_pretty(&mut output,&transport.save(&device,&file,&target,expected_bytes)?)?,
+        Command::Device(DeviceCommand::PortableDevices { transport }) => {
+            serde_json::to_writer_pretty(&mut output, &transport.devices()?)?
+        }
+        Command::Device(DeviceCommand::PortableList {
+            transport,
+            device,
+            folder,
+        }) => serde_json::to_writer_pretty(&mut output, &transport.list(&device, &folder)?)?,
+        Command::Device(DeviceCommand::PortableSave {
+            transport,
+            device,
+            file,
+            target,
+            expected_bytes,
+        }) => serde_json::to_writer_pretty(
+            &mut output,
+            &transport.save(&device, &file, &target, expected_bytes)?,
+        )?,
+        Command::Evidence(EvidenceCommand::RecoverThumbdataV3 {
+            source,
+            destination,
+        }) => {
+            let report =
+                omnirecovery::thumbdata::recover_thumbdata_v3(&source, &destination, |_, _, _| {})?;
+            serde_json::to_writer_pretty(&mut output, &report)?;
+        }
+        Command::Evidence(EvidenceCommand::RecoverAndroidMediaHistory {
+            database,
+            wal,
+            destination,
+        }) => {
+            let report = omnirecovery::android_media_history::recover_android_media_history(
+                &database,
+                &wal,
+                &destination,
+                |_, _, _| {},
+            )?;
+            serde_json::to_writer_pretty(&mut output, &report)?;
+        }
+        Command::Evidence(EvidenceCommand::RecoverPhoneBackupMedia {
+            source,
+            destination,
+        }) => {
+            serde_json::to_writer_pretty(
+                &mut output,
+                &omnirecovery::phone_media::recover_backup_media(
+                    &source,
+                    &destination,
+                    |_, _, _| {},
+                )?,
+            )?;
+        }
         Command::Evidence(EvidenceCommand::AnalyzeLeapp {
             engine,
             input,
@@ -543,6 +695,43 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &python,
                 &script_sha256,
                 &destination,
+            )?;
+            serde_json::to_writer_pretty(&mut output, &report)?;
+        }
+        Command::Evidence(EvidenceCommand::ScanCombinedMedia {
+            image,
+            destination,
+            filter,
+            exclude_hidden,
+            sector_size,
+        }) => {
+            let report = omnirecovery::combined_media_scan_with_progress(
+                &image,
+                &destination,
+                &filter,
+                None,
+                sector_size,
+                !exclude_hidden,
+                |_| {},
+            )?;
+            serde_json::to_writer_pretty(&mut output, &report)?;
+        }
+        Command::Evidence(EvidenceCommand::RecoverDeletedBatch {
+            image,
+            destination,
+            filter,
+            include_hidden,
+            volume_offset,
+            sector_size,
+        }) => {
+            let report = omnirecovery::recover_deleted_batch_with_progress(
+                &image,
+                &destination,
+                &filter,
+                volume_offset,
+                sector_size,
+                include_hidden,
+                |_| {},
             )?;
             serde_json::to_writer_pretty(&mut output, &report)?;
         }
@@ -580,10 +769,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &omnirecovery::testdisk_list(&image, &destination)?,
             )?;
         }
-        Command::Evidence(EvidenceCommand::PhotorecCarve { image, destination }) => {
+        Command::Evidence(EvidenceCommand::PhotorecCarve {
+            image,
+            destination,
+            format,
+        }) => {
             serde_json::to_writer_pretty(
                 &mut output,
-                &omnirecovery::photorec_carve(&image, &destination)?,
+                &omnirecovery::photorec_carve_format(&image, &destination, &format)?,
             )?;
         }
         Command::Evidence(EvidenceCommand::AnalyzeImage {
@@ -907,8 +1100,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             id,
             destination,
             android_scope,
+            forensic,
         }) => {
-            let report = omnirecovery::acquire_device(transport, &id, android_scope, &destination)?;
+            let report = if forensic {
+                omnirecovery::acquire_phone_clone(transport, &id, &destination)?
+            } else {
+                omnirecovery::acquire_device(transport, &id, android_scope, &destination)?
+            };
             serde_json::to_writer_pretty(&mut output, &report)?;
         }
         Command::File(FileCommand::CloneImage { image, destination }) => {
@@ -942,14 +1140,58 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             serde_json::to_writer_pretty(&mut output, &report)?;
         }
+        Command::Device(DeviceCommand::RecoverLiveGalleryCache {
+            id,
+            region_path,
+            destination,
+            transport,
+        }) => {
+            let report = omnirecovery::recover_live_gallery_cache(
+                transport,
+                &id,
+                &region_path,
+                &destination,
+                |_, _, _| {},
+            )?;
+            serde_json::to_writer_pretty(&mut output, &report)?;
+        }
+        Command::Device(DeviceCommand::FindAndroidMediaCopies {
+            id,
+            transport,
+            volume,
+            folder,
+            name,
+            sha256,
+            bytes,
+        }) => {
+            let report = omnirecovery::find_android_media_copies(
+                transport,
+                &id,
+                &volume,
+                folder.as_deref(),
+                name.as_deref(),
+                sha256.as_deref().zip(bytes),
+            )?;
+            serde_json::to_writer_pretty(&mut output, &report)?;
+        }
         Command::Device(DeviceCommand::ExportAndroidFile {
             id,
             relative_path,
             destination,
             transport,
+            volume,
+            expected_sha256,
+            expected_bytes,
         }) => {
-            let report =
-                omnirecovery::export_android_file(transport, &id, &relative_path, &destination)?;
+            let report = omnirecovery::export_verified_volume_file(
+                transport,
+                &id,
+                &volume,
+                &relative_path,
+                &destination,
+                expected_sha256.as_deref(),
+                expected_bytes,
+            )?;
             serde_json::to_writer_pretty(&mut output, &report)?;
         }
         Command::Device(DeviceCommand::BackupAndroid {

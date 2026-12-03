@@ -141,6 +141,27 @@ fn sparse_chunks_preserve_logical_offsets_and_never_bridge_a_hole() {
     assert!(inspect_image_bytes(&path, &report.source_sha256, 0, 16).is_err());
     assert_eq!(report.findings.len(), 1);
     assert_eq!(report.findings[0].offset, 1019);
+    let combined = omnirecovery::combined_media_scan_with_progress(
+        &path,
+        dir.path(),
+        "photos",
+        None,
+        512,
+        true,
+        |_| {},
+    )
+    .unwrap();
+    assert!(combined.partial);
+    assert_eq!(
+        (combined.unique, combined.signature_only, combined.container),
+        (1, 1, "android_sparse_v1")
+    );
+    assert_eq!(
+        fs::read(combined.output.join("data").join(&combined.items[0].saved)).unwrap(),
+        png
+    );
+    assert_eq!(combined.items[0].observations[0].offset, Some(1019));
+
     assert_eq!(report.rejected.len(), 1);
     assert_eq!(
         report.rejected[0].reason,

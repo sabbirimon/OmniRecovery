@@ -18,6 +18,7 @@ const MAX_PIXELS: u64 = 24_000_000;
 pub enum MediaType {
     Jpeg,
     Png,
+    Bmp,
     Mp4,
     Mov,
     Wav,
@@ -28,6 +29,13 @@ impl MediaType {
         match bytes.first() {
             Some(0xff) if bytes.starts_with(JPEG_MAGIC) => Some(Self::Jpeg),
             Some(0x89) if bytes.starts_with(PNG_MAGIC) => Some(Self::Png),
+            Some(b'B')
+                if bytes.starts_with(b"BM")
+                    && bytes.get(6..10) == Some(&[0; 4])
+                    && bytes.get(14..18) == Some(&40u32.to_le_bytes()) =>
+            {
+                Some(Self::Bmp)
+            }
             Some(0) if bytes.get(4..8) == Some(b"ftyp") => {
                 Some(if bytes.get(8..12) == Some(b"qt  ") {
                     Self::Mov
@@ -43,7 +51,27 @@ impl MediaType {
     }
 
     pub fn is_photo(self) -> bool {
-        matches!(self, Self::Jpeg | Self::Png)
+        self.photo_mime().is_some()
+    }
+
+    pub fn photo_mime(self) -> Option<&'static str> {
+        match self {
+            Self::Jpeg => Some("image/jpeg"),
+            Self::Png => Some("image/png"),
+            Self::Bmp => Some("image/bmp"),
+            Self::Mp4 | Self::Mov | Self::Wav => None,
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpg",
+            Self::Png => "png",
+            Self::Bmp => "bmp",
+            Self::Mp4 => "mp4",
+            Self::Mov => "mov",
+            Self::Wav => "wav",
+        }
     }
 
     pub(crate) fn max_bytes(self) -> usize {
@@ -68,6 +96,10 @@ impl MediaType {
             Self::Png => {
                 png(&mut candidate)?;
                 ImageFormat::Png
+            }
+            Self::Bmp => {
+                bmp(&mut candidate)?;
+                ImageFormat::Bmp
             }
             Self::Mp4 | Self::Mov | Self::Wav => {
                 match self {
@@ -109,8 +141,9 @@ pub(crate) fn signatures(
     primary: usize,
     filter: Option<MediaType>,
 ) -> impl Iterator<Item = (usize, MediaType)> {
-    use MediaType::{Jpeg, Mov, Mp4, Png, Wav};
+    use MediaType::{Bmp, Jpeg, Mov, Mp4, Png, Wav};
     let mut streams = [
+        (b"BM".as_slice(), 0, Bmp, matches!(filter, None | Some(Bmp))),
         (JPEG_MAGIC, 0, Jpeg, matches!(filter, None | Some(Jpeg))),
         (PNG_MAGIC, 0, Png, matches!(filter, None | Some(Png))),
         (
@@ -222,6 +255,47 @@ impl<R: BufRead> Candidate<R> {
         }
         Err(Rejection::Limit)
     }
+}
+
+// Validate the Windows BITMAPINFOHEADER layout before trusting the file size.
+// BI_RGB rows round up to four bytes; height may be negative for top-down DIBs.
+fn bmp(reader: &mut Candidate<impl Read>) -> Result<(), Rejection> {
+    let header = reader.take(54)?;
+    let word = |at| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+    let bits = u16::from_le_bytes([header[28], header[29]]);
+    let width = word(18) as i32;
+    let height = (word(22) as i32).unsigned_abs();
+    if header[..2] != *b"BM"
+        || word(6) != 0
+        || word(14) != 40
+        || header[26..28] != [1, 0]
+        || !matches!(bits, 24 | 32)
+        || word(30) != 0
+        || width <= 0
+        || height == 0
+    {
+        return Err(Rejection::Invalid);
+    }
+    let width = width as u64;
+    if width > 12_000 || height > 12_000 || width * u64::from(height) > MAX_PIXELS {
+        return Err(Rejection::Limit);
+    }
+    let stride = (width * u64::from(bits)).div_ceil(32) * 4;
+    let pixel_bytes = stride * u64::from(height);
+    let start = u64::from(word(10));
+    let color_table_end = 54 + 4 * u64::from(word(46));
+    let file_bytes = start + pixel_bytes;
+    if start != color_table_end
+        || u64::from(word(2)) != file_bytes
+        || (word(34) != 0 && u64::from(word(34)) != pixel_bytes)
+    {
+        return Err(Rejection::Invalid);
+    }
+    if file_bytes > MAX_CANDIDATE_BYTES as u64 {
+        return Err(Rejection::Limit);
+    }
+    reader.take(file_bytes as usize - 54)?;
+    Ok(())
 }
 
 fn png(reader: &mut Candidate<impl Read>) -> Result<(), Rejection> {

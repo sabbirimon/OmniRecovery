@@ -174,6 +174,25 @@ fn include(
     }
 }
 
+pub(crate) fn media_group(extension: &str) -> &'static str {
+    match extension {
+        "jpg" | "jpeg" | "jfif" | "png" | "gif" | "webp" | "heic" | "heif" | "avif" | "bmp"
+        | "hif" | "heics" | "heifs" | "avifs" | "jxl" | "jp2" | "j2k" | "nrw" | "crw" | "pef"
+        | "srw" | "rwl" | "dcr" | "kdc" | "erf" | "x3f" | "3fr" | "fff" | "iiq" | "mef" | "mos"
+        | "mrw" | "sr2" | "srf" | "raw" | "tif" | "tiff" | "dng" | "nef" | "cr2" | "cr3"
+        | "arw" | "orf" | "raf" | "rw2" | "psd" | "psb" | "bpg" | "pcx" | "jng" | "mng" | "mpo" => {
+            "photos"
+        }
+        "mp4" | "mov" | "m4v" | "3gp" | "3g2" | "mkv" | "avi" | "webm" | "mts" | "m2ts" | "mpg"
+        | "mpeg" | "m2v" | "m2t" | "3gpp" | "3gpp2" | "mxf" | "m2p" | "mod" | "tod" | "f4v"
+        | "wmv" | "vob" | "ts" | "flv" | "asf" | "dv" | "ari" | "mlv" | "ogv" => "videos",
+        "wav" | "m4a" | "mp3" | "aac" | "flac" | "ogg" | "oga" | "opus" | "amr" | "wma"
+        | "aiff" | "aif" | "caf" | "awb" | "m4b" | "alac" | "w64" | "aifc" | "dsf" | "dff"
+        | "ape" | "wv" | "mid" | "midi" | "ac3" | "dts" | "au" | "dss" | "ds2" | "m4p" => "audio",
+        _ => "",
+    }
+}
+
 pub(crate) fn classify(path: &str) -> FileCategory {
     use FileCategory::*;
     let path = path.to_ascii_lowercase();
@@ -274,11 +293,13 @@ pub(crate) fn classify(path: &str) -> FileCategory {
     {
         return Log;
     }
+    match media_group(extension) {
+        "photos" => return Photo,
+        "videos" => return Video,
+        "audio" => return Audio,
+        _ => {}
+    }
     match extension {
-        "jpg" | "jpeg" | "png" | "heic" | "heif" | "gif" | "webp" | "bmp" | "tif" | "tiff"
-        | "dng" | "cr2" | "cr3" | "nef" | "arw" | "avif" => Photo,
-        "mp4" | "mov" | "m4v" | "3gp" | "mkv" | "avi" | "webm" | "ts" | "mpeg" | "mpg" => Video,
-        "mp3" | "m4a" | "aac" | "wav" | "flac" | "ogg" | "opus" | "amr" | "aiff" | "wma" => Audio,
         "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods" | "txt"
         | "rtf" | "md" | "json" | "csv" | "xml" | "html" => Document,
         "vcf" | "vcard" => Contact,
@@ -345,4 +366,28 @@ pub fn verify_file(path: &Path) -> io::Result<ExportFile> {
         length: before.len(),
         sha256,
     })
+}
+
+#[cfg(test)]
+mod media_classification {
+    use super::*;
+    #[test]
+    fn mobile_raw_sequences_video_and_audio_use_the_shared_media_filter() {
+        for (name, expected, group) in [
+            ("IMG.HEICS", FileCategory::Photo, "photos"),
+            ("rawshot.NRW", FileCategory::Photo, "photos"),
+            ("panorama.MPO", FileCategory::Photo, "photos"),
+            ("broadcast.MXF", FileCategory::Video, "videos"),
+            ("clip.OGV", FileCategory::Video, "videos"),
+            ("voice.DS2", FileCategory::Audio, "audio"),
+            ("voicemail.AWB", FileCategory::Audio, "audio"),
+        ] {
+            assert_eq!(classify(name), expected);
+            assert_eq!(
+                media_group(&name.split_once('.').unwrap().1.to_ascii_lowercase()),
+                group
+            );
+        }
+        assert_eq!(media_group("cfg"), "");
+    }
 }

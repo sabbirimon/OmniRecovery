@@ -885,3 +885,66 @@ button.primary-workflow[data-action]:hover {border-color:#32887d}
 
 .sidebar-device-art { flex: 0 0 22px; height: 27px; display: grid; place-items: center; }
 .sidebar-device-art img { width: 100%; height: 100%; object-fit: contain; }
+
+#deleted-options { display: grid; gap: 12px; min-width: 0; }
+#deleted-options .section-top { align-items: center; }
+#deleted-options .selection, #deleted-results dd, #deleted-status { overflow-wrap: anywhere; user-select: text; }
+#deleted-results { display: grid; gap: 8px; }
+#deleted-results[hidden] { display: none; }
+#deleted-results dd { margin: 0; }
+#deleted-advanced .source-pair { margin-top: 8px; }
+.workspace-context #composer-open { margin-left: auto; padding: 6px 10px; border: 1px solid #bdcfdc; border-radius: 6px; }
+#composer-open kbd { font: inherit; color: #526675; margin-left: 6px; }
+#composer-form { display: grid; gap: 12px; }
+#composer-form textarea { box-sizing: border-box; width: 100%; margin-top: 5px; padding: 9px; font: inherit; resize: vertical; }
+#composer-response { white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
+#composer-dialog #composer-suggestions { margin-top: 0; gap: 4px; }
+#composer-suggestions button { padding: 4px 8px; }
+#composer-plan li { margin-bottom: 5px; overflow-wrap: anywhere; }
+.job-progress { margin: 16px 0; padding: 12px; border: 1px solid #bfd2db; border-radius: 8px; }
+.job-progress progress { width: 100%; accent-color: #217d78; }
+.job-progress p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.job-progress .progress-stats { display: flex; justify-content: space-between; gap: 8px; color: #516571; font-size: .86rem; }
+.job-progress details { margin-top: 9px; }
+#deleted-items td { overflow-wrap: anywhere; max-width: 230px; }
+#android-history-rows td { overflow-wrap: anywhere; max-width: 16rem; }
+#android-history-rows small { display: block; }
+#android-history-receipt { overflow-wrap: anywhere; user-select: text; }
+
+.home-chat form { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.home-chat input { flex: 1 1 16rem; min-width: 0; }
+.home-chat .section-top { margin-bottom: .65rem; }
+
+#model-manager { width: min(38rem, 92vw); }
+#model-manager h2 { font-size: 1.3rem; }
+#model-manager h3 { font-size: 1rem; margin: 1.25rem 0 .65rem; }
+#model-manager p, #model-manager-provider { color: var(--muted); font-size: .875rem; }
+#model-manager button, .home-chat button {
+  border: 1px solid #cdd9e8; border-radius: .5rem; padding: .45rem .8rem;
+  background: white; color: var(--navy); font-weight: 600; font-size: .86rem;
+}
+#model-manager button:hover:enabled, .home-chat button:hover:enabled { background: #edf3fc; }
+#model-manager #model-manager-download, .home-chat button.primary { color: white; background: var(--blue); border-color: var(--blue); }
+#model-manager #model-manager-download:hover:enabled, .home-chat button.primary:hover:enabled { background: #194aba; }
+#model-manager > .section-top + .section-top {
+  border-top: 1px solid var(--border); margin-top: .8rem; padding: .8rem 0;
+}
+#model-manager label { display: grid; gap: .3rem; }
+#model-manager-list { max-height: 13rem; overflow: auto; }
+#model-manager-list .actions {
+  margin: 0; padding: .5rem .65rem; gap: .45rem; flex-wrap: wrap;
+  border-bottom: 1px solid var(--border); background: #f7f9fc;
+}
+#model-manager-list .actions span { flex: 1 1 9rem; overflow-wrap: anywhere; font-size: .87rem; }
+#model-manager-form { margin-top: .65rem; }
+#model-manager-form .actions { margin-top: .7rem; }
+#model-manager-progress { width: 100%; margin-top: .65rem; accent-color: var(--blue); }
+#model-manager-status:not(:empty) { margin-top: .65rem; }
+
+#composer-directory { margin: 8px 0; }
+#composer-directory summary { cursor: pointer; font-weight: 600; }
+#composer-directory .source-pair { margin-top: 8px; }
+#composer-directory-list { display: grid; gap: 4px; max-height: 28vh; overflow: auto; }
+#composer-directory-list button { text-align: left; overflow-wrap: anywhere; }
+#composer-directory-count { font-size: .85rem; margin: 6px 0; }
+#composer-directory-more { margin-top: 6px; }

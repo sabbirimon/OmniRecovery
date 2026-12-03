@@ -12,12 +12,13 @@ fixture += """
 window.fixturePhones = phones;
 const invokeFixture = window.__TAURI__.core.invoke;
 window.__TAURI__.core.invoke = async (name, args) => {
+  if (name === 'open_tool_window') { calls.push({name,args}); return true; }
   if (name === 'activity_logs') return [];
   if (name === 'discover_devices') return {disks:[],usb:[]};
   return invokeFixture(name,args);
 };
 """
-defaults = dict(separate=True, compact=False, refresh=True, interval=5, scope="shared",
+defaults = dict(separate=False, compact=False, refresh=True, interval=5, scope="shared",
                 usbQuality="balanced", wifiQuality="low_bandwidth")
 custom = dict(separate=False, compact=True, refresh=False, interval=20, scope="downloads",
               usbQuality="low_bandwidth", wifiQuality="high_quality")
@@ -42,7 +43,7 @@ with sync_playwright() as driver:
         expect(button).to_have_attribute("aria-current", "page")
         expect(q("#current-location")).to_have_text(q("#" + view + " h1").inner_text())
     q("#open-mirror-nav").click()
-    assert page.evaluate("calls.filter(c=>c.name==='open_tool_window').at(-1).args.view") == "mirror"
+    expect(q("#mirror")).to_be_visible()
 
     q("#workspace-home").click()
     home = q("#toolbox")
@@ -160,7 +161,7 @@ with sync_playwright() as driver:
     expect(usb.locator("#mirror-profile")).to_have_value("balanced")
     page.reload()
     settings.click()
-    expect(q("#settings-windows")).to_be_checked()
+    expect(q("#settings-windows")).not_to_be_checked()
     expect(q("#settings-scope")).to_have_value("shared")
     assert not errors, errors
     browser.close()

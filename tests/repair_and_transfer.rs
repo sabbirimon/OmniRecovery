@@ -179,3 +179,34 @@ fn archives_individually_selected_files_without_copying_siblings() {
     assert!(omnirecovery::backup_individual_files(&[a, duplicate], &rejected, password).is_err());
     assert!(!rejected.exists());
 }
+
+#[test]
+fn repairs_a_damaged_idat_checksum_using_the_intact_compressed_payload() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("broken.png");
+    let original = fixture(ImageFormat::Png);
+    let mut bytes = original.clone();
+    let kind = bytes.windows(4).position(|s| s == b"IDAT").unwrap();
+    let size = u32::from_be_bytes(bytes[kind - 4..kind].try_into().unwrap()) as usize;
+    let crc = kind + 4 + size;
+    bytes[crc] ^= 0xa1;
+    fs::write(&path, &bytes).unwrap();
+    let preview = preview_repair(&path, None).unwrap();
+    let verified = preview.report.result.unwrap();
+    assert_eq!(verified.verification, "structure_and_decode");
+    assert_eq!(
+        verified.change.unwrap().algorithm,
+        "png_rebuild_idat_checksum"
+    );
+    assert_eq!(preview.repaired_bytes.unwrap(), original);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    // An IDAT payload with a broken zlib checksum must never be blessed by changing its chunk CRC.
+    bytes[crc - 1] ^= 0x01;
+    fs::write(&path, &bytes).unwrap();
+    assert!(
+        preview_repair(&path, None)
+            .unwrap()
+            .repaired_bytes
+            .is_none()
+    );
+}

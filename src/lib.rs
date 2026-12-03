@@ -1,7 +1,12 @@
 mod acquisition;
 mod ai;
 mod analysis_suite;
+pub mod composer;
 pub use analysis_suite::{ImageCheck, analyze_image_suite, analyze_mobile_export};
+pub mod android_media_history;
+pub use android_media_history::recover_android_media_history;
+#[cfg(target_os = "macos")]
+pub mod android_usb;
 mod android_wifi;
 mod artifacts;
 mod backup;
@@ -13,22 +18,25 @@ mod device_doctor;
 mod device_service;
 mod external_analysis;
 mod fat32;
+pub mod fragmented_png;
 mod gallery_cache;
 pub use gallery_cache::extract_gallery_cache;
 mod http;
 mod media;
 mod partitions;
 mod phone_browse;
+pub mod phone_media;
 mod phone_transfer;
 mod portable;
-pub mod portable_mtp;
 pub mod portable_ios;
+pub mod portable_mtp;
 pub use portable::{PortableDevice, PortableEntry, PortableTransport};
 mod reconstruct;
 mod repair;
 mod snapshot;
 mod source;
 mod telegram;
+pub mod thumbdata;
 mod upstream_reports;
 
 use std::collections::BTreeMap;
@@ -47,12 +55,15 @@ use source::{
 pub use acquisition::acquire_disk;
 pub use acquisition::{
     AcquisitionReport, AndroidScope, DetectedDevice, Transport, acquire_device,
-    acquire_device_scopes, acquire_image, detect_devices, verify_acquisition,
+    acquire_device_scopes, acquire_image, acquire_phone_clone, detect_devices, verify_acquisition,
 };
 pub use acquisition::{
     CaptureHistory, CaptureHistoryEntry, capture_history, verify_capture_in_history,
 };
-pub use ai::{AiTriage, ai_connection_guidance, ai_triage, investigation_plan};
+pub use ai::{
+    AiTriage, InvestigationCounts, LocalModel, ai_connection_guidance, ai_triage,
+    installed_local_models, investigation_plan, local_investigation_review, local_models, local_worker_plan,
+};
 pub use android_wifi::{connect_android_wifi, pair_android_wifi};
 pub use artifacts::{ArtifactKind, ArtifactReport, inspect_artifact};
 pub use backup::{
@@ -83,9 +94,12 @@ pub use device_service::{
 mod examination;
 pub use examination::{KeywordReport, forensic_helpers, search_evidence};
 pub use external_analysis::{
-    ImageEngine, LeappEngine, LeappInput, analyze_leapp, analyze_raw_features, filesystem_bodyfile,
-    import_fqlite_report, memory_processes, photorec_carve, photorec_carve_format, testdisk_list,
-    tsk_deleted, tsk_deleted_entries, tsk_recover,
+    CombinedMediaReport, DeletedBatchProgress, DeletedBatchReport, ImageEngine, LeappEngine,
+    LeappInput, analyze_leapp, analyze_raw_features, combined_media_scan_with_progress,
+    filesystem_bodyfile, import_fqlite_report, memory_processes, photorec_carve,
+    photorec_carve_format, photorec_carve_with_progress, recover_deleted_batch,
+    recover_deleted_batch_with_progress, testdisk_list, tsk_deleted, tsk_deleted_entries,
+    tsk_recover,
 };
 pub use fat32::{
     DeletedFatFile, FatExportReport, FatUndeleteReport, recover_fat32_deleted, scan_fat32_deleted,
@@ -95,8 +109,9 @@ pub use partitions::{Partition, PartitionMap};
 pub use phone_browse::{
     LivePhoneFile, LivePhoneFiles, PhoneCategory, android_shared_volumes, browse_android_directory,
     browse_android_files, browse_android_volume, device_screen_frame, device_screen_frame_sized,
-    export_android_file, export_volume_file, preview_android_photo, preview_volume_photo,
-    scan_android_categories, scan_android_volume,
+    export_android_file, export_verified_volume_file, export_volume_file,
+    find_android_media_copies, preview_android_photo, preview_volume_photo,
+    recover_live_gallery_cache, scan_android_categories, scan_android_volume,
 };
 pub use phone_transfer::{
     PhoneBackupReport, PhoneDelivery, PhoneFolder, backup_android_folders, deliver_phone_archive,
@@ -112,7 +127,7 @@ pub use snapshot::{
 pub use source::{SkippedKind, SkippedRange};
 
 const WINDOW_BYTES: usize = 1024 * 1024;
-const SIGNATURE_LOOKAHEAD: usize = 11;
+const SIGNATURE_LOOKAHEAD: usize = 17;
 const MAX_CANDIDATES: usize = 4096;
 const CANDIDATE_READ_BUDGET: u64 = 2 * 1024 * 1024 * 1024;
 const CANDIDATE_BUFFER_BYTES: usize = 8 * 1024;
@@ -317,7 +332,7 @@ impl Finding {
             height: candidate.height,
             confidence: if media_type.is_photo() { 3 } else { 2 },
             reason: match media_type {
-                MediaType::Jpeg | MediaType::Png => {
+                MediaType::Jpeg | MediaType::Png | MediaType::Bmp => {
                     "contiguous_observed_bytes_with_valid_structure_and_successful_decode"
                 }
                 MediaType::Mp4 => "contiguous_mp4_core_with_sample_extents_inside_media_payload",
@@ -346,6 +361,17 @@ pub fn scan_selected_media(
     options: ScanOptions,
     media_filter: Option<MediaType>,
 ) -> io::Result<ScanReport> {
+    scan_selected_media_with_progress(image, options, media_filter, |_, _, _, _| {})
+}
+
+/// Report actual observed bytes examined and validated findings, excluding sparse gaps.
+pub fn scan_selected_media_with_progress(
+    image: &Path,
+    options: ScanOptions,
+    media_filter: Option<MediaType>,
+    mut progress: impl FnMut(&str, u64, Option<u64>, usize),
+) -> io::Result<ScanReport> {
+    progress("hash_source", 0, None, 0);
     let mut session = ImageSession::open(image)?;
     let start = options.offset;
     let available = session
@@ -415,6 +441,9 @@ pub fn scan_selected_media(
     // window, leaving lookahead bytes for the next window's digest update.
     let mut scan_digest =
         (session.layout.container == "raw" && start == 0 && length == available).then(Sha256::new);
+    let observed: u64 = ranges.iter().map(|(a, b)| b - a).sum();
+    progress("scan", 0, Some(observed), 0);
+    let mut reported = std::time::Instant::now();
     'ranges: for (start, end) in ranges {
         let mut offset = start;
         while offset < end {
@@ -487,8 +516,24 @@ pub fn scan_selected_media(
             }
             offset += primary_bytes as u64;
             report.observed_bytes_scanned += primary_bytes as u64;
+            if reported.elapsed() >= std::time::Duration::from_millis(200) {
+                progress(
+                    "scan",
+                    report.observed_bytes_scanned,
+                    Some(observed),
+                    report.findings.len(),
+                );
+                reported = std::time::Instant::now();
+            }
         }
     }
+    progress(
+        "scan",
+        report.observed_bytes_scanned,
+        Some(observed),
+        report.findings.len(),
+    );
+    progress("verify", 0, None, report.findings.len());
     if let Some(digest) = scan_digest.filter(|_| report.observed_ranges_fully_scanned) {
         session.verify_digest(&format!("{:x}", digest.finalize()))?;
     } else {

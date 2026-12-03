@@ -12,6 +12,9 @@ use tempfile::{Builder, TempDir};
 use crate::source::{invalid, open_image, same_file_state};
 use crate::{ExportInventory, inventory};
 
+mod phone_clone;
+pub use phone_clone::{CloneCoverage, acquire_phone_clone};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, Serialize, ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum Transport {
@@ -70,6 +73,13 @@ pub struct AcquisitionReport {
     pub output: PathBuf,
     pub verification: &'static str,
     pub files: ExportInventory,
+    pub file_count: usize,
+    pub elapsed_ms: u64,
+    pub bytes_per_second: Option<u64>,
+    /// Digest of the ordered path, length and SHA-256 entries, excluding run-specific metadata.
+    pub inventory_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clone_coverage: Option<CloneCoverage>,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -133,8 +143,14 @@ pub(crate) fn helper_candidates(program: &str) -> impl Iterator<Item = PathBuf> 
     {
         let resources = contents.join("Resources");
         match program {
-            "adb" | "scrcpy" | "omnirecovery-afc" => directories.insert(0, resources.join("device-tools")),
-            "foremost" | "scalpel" => directories.insert(0, resources.join("OmniRecovery-carvers/bin")),
+            "adb" | "scrcpy" | "omnirecovery-afc" => {
+                directories.insert(0, resources.join("device-tools"))
+            }
+            "foremost" | "scalpel" => {
+                directories.insert(0, resources.join("OmniRecovery-carvers/bin"))
+            }
+            "photorec" => directories.insert(0, resources.join("photorec")),
+            "fls" | "icat" => directories.insert(0, resources.join("sleuthkit/bin")),
             _ => {}
         }
     }
@@ -189,7 +205,10 @@ pub(crate) fn helper_candidates(program: &str) -> impl Iterator<Item = PathBuf> 
         }
     }
     #[cfg(target_os = "linux")]
-    if program == "omnirecovery-afc" && let Ok(executable) = std::env::current_exe() && let Some(folder) = executable.parent() {
+    if program == "omnirecovery-afc"
+        && let Ok(executable) = std::env::current_exe()
+        && let Some(folder) = executable.parent()
+    {
         directories.insert(0, folder.to_owned());
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -319,7 +338,7 @@ fn camera_port(id: &str) -> bool {
         })
 }
 
-fn parse_devices(transport: Transport, output: &str) -> Vec<DetectedDevice> {
+pub(crate) fn parse_devices(transport: Transport, output: &str) -> Vec<DetectedDevice> {
     output
         .lines()
         .filter_map(|line| match transport {
@@ -385,9 +404,16 @@ pub fn detect_devices(transport: Transport) -> io::Result<Vec<DetectedDevice>> {
         }
         Transport::AndroidWireless => return crate::android_wifi::detect_wireless(),
         Transport::Ios if find_helper("omnirecovery-afc").is_ok() => {
-            return crate::portable_ios::devices().map(|devices| devices.into_iter().map(|d| DetectedDevice {
-                id: d.id, model: Some(d.name), state: "attached".into(),
-            }).collect());
+            return crate::portable_ios::devices().map(|devices| {
+                devices
+                    .into_iter()
+                    .map(|d| DetectedDevice {
+                        id: d.id,
+                        model: Some(d.name),
+                        state: "attached".into(),
+                    })
+                    .collect()
+            });
         }
         Transport::Ios => {
             let mut ios = adapter_command("idevice_id")?;
@@ -400,7 +426,21 @@ pub fn detect_devices(transport: Transport) -> io::Result<Vec<DetectedDevice>> {
             camera
         }
     };
-    let result = run_adapter(&mut command, Duration::from_secs(15))?;
+    let result = run_adapter(&mut command, Duration::from_secs(15));
+    #[cfg(target_os = "macos")]
+    if transport == Transport::Android {
+        let fallback = crate::android_usb::devices();
+        if !fallback.is_empty() {
+            let mut devices = parse_devices(transport, &result.unwrap_or_default());
+            for device in fallback {
+                if !devices.iter().any(|existing| existing.id == device.id) {
+                    devices.push(device);
+                }
+            }
+            return Ok(devices);
+        }
+    }
+    let result = result?;
     #[cfg(windows)]
     if transport == Transport::Android {
         return crate::android_wifi::detect_windows_usb()
@@ -435,6 +475,29 @@ pub(crate) fn finish(
     started_unix_ms: u64,
     verification: &'static str,
 ) -> io::Result<AcquisitionReport> {
+    finish_capture(
+        staging,
+        files,
+        acquisition,
+        source,
+        scope.into(),
+        started_unix_ms,
+        verification,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_capture(
+    staging: TempDir,
+    files: ExportInventory,
+    acquisition: &'static str,
+    source: String,
+    scope: String,
+    started_unix_ms: u64,
+    verification: &'static str,
+    clone_coverage: Option<CloneCoverage>,
+) -> io::Result<AcquisitionReport> {
     if files.files.is_empty() || !files.skipped.is_empty() {
         return Err(invalid(
             "capture is empty or contains links, mounts or special entries",
@@ -445,14 +508,22 @@ pub(crate) fn finish(
             .checked_add(file.length)
             .ok_or_else(|| invalid("acquired byte count overflow"))
     })?;
+    let completed_unix_ms = now_ms();
+    let elapsed_ms = completed_unix_ms.saturating_sub(started_unix_ms);
     let report = AcquisitionReport {
         schema_version: 1,
         engine_version: env!("CARGO_PKG_VERSION"),
         acquisition,
         source,
-        scope: scope.into(),
+        scope,
         started_unix_ms,
-        completed_unix_ms: now_ms(),
+        completed_unix_ms,
+        file_count: files.files.len(),
+        elapsed_ms,
+        bytes_per_second: ((u128::from(bytes) * 1000).checked_div(u128::from(elapsed_ms)))
+            .map(|v| v.min(u128::from(u64::MAX)) as u64),
+        inventory_sha256: inventory_digest(&files),
+        clone_coverage,
         bytes,
         output: staging.path().to_owned(),
         verification,
@@ -467,6 +538,20 @@ pub(crate) fn finish(
         .map_err(|error| error.error)?;
     let _ = staging.keep();
     Ok(report)
+}
+
+/// Hash portable UTF-8 paths in byte order, with big-endian lengths and the lower-case hex SHA-256.
+fn inventory_digest(inventory: &ExportInventory) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"OmniRecovery file inventory v1\0");
+    for (path, file) in &inventory.files {
+        digest.update((path.len() as u64).to_be_bytes());
+        digest.update(path.as_bytes());
+        digest.update(file.length.to_be_bytes());
+        // Inventory produces a 64-character lowercase SHA-256 digest.
+        digest.update(file.sha256.as_bytes());
+    }
+    hex::encode(digest.finalize())
 }
 
 pub(crate) fn android_properties(
@@ -495,7 +580,7 @@ pub(crate) fn android_properties(
         .map(|(_, key)| format!("getprop {key}"))
         .collect::<Vec<_>>()
         .join(" && ");
-    let mut adb = crate::android_wifi::adb_command()?;
+    let mut adb = crate::android_wifi::adb_device_command(id)?;
     adb.args(["-s", id, "shell", &script]);
     let output = run_adapter(&mut adb, Duration::from_secs(12))?;
     if output.lines().count() != fields.len() {
@@ -579,7 +664,7 @@ pub fn acquire_device_scopes(
                 capture_android_info(id, &data)?;
             }
             if !paths.is_empty() {
-                let mut adb = crate::android_wifi::adb_command()?;
+                let mut adb = crate::android_wifi::adb_device_command(id)?;
                 adb.args(["-s", id, "pull", "-a"]).args(paths).arg(&data);
                 run_adapter(&mut adb, Duration::from_secs(8 * 60 * 60))?;
             }
@@ -644,12 +729,20 @@ pub fn acquire_device_scopes(
 
 /// Copy a regular image file and independently hash the resulting image.
 pub fn acquire_image(source: &Path, output_parent: &Path) -> io::Result<AcquisitionReport> {
+    acquire_image_with_progress(source, output_parent, |_, _| {})
+}
+
+pub(crate) fn acquire_image_with_progress(
+    source: &Path,
+    output_parent: &Path,
+    progress: impl FnMut(u64, u64),
+) -> io::Result<AcquisitionReport> {
     let mut input = open_image(source)?;
     let state = input.metadata()?;
     let started = now_ms();
     let (staging, data) = stage(output_parent)?;
     let mut output = File::create_new(data.join("capture.dd"))?;
-    let sha256 = copy_image(&mut input, &mut output, state.len())?;
+    let sha256 = copy_image(&mut input, &mut output, state.len(), progress)?;
     drop(output);
     if !same_file_state(&state, &input.metadata()?) {
         return Err(invalid("image source changed during capture"));
@@ -675,12 +768,18 @@ pub fn acquire_image(source: &Path, output_parent: &Path) -> io::Result<Acquisit
     )
 }
 
-fn copy_image(input: &mut File, output: &mut File, expected_bytes: u64) -> io::Result<String> {
+pub(crate) fn copy_image(
+    input: &mut File,
+    output: &mut File,
+    expected_bytes: u64,
+    mut progress: impl FnMut(u64, u64),
+) -> io::Result<String> {
     if expected_bytes == 0 {
         return Err(invalid("cannot acquire an empty source"));
     }
     let mut digest = Sha256::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
+    progress(0, expected_bytes);
     let mut remaining = expected_bytes;
     while remaining != 0 {
         let count = remaining.min(buffer.len() as u64) as usize;
@@ -688,6 +787,7 @@ fn copy_image(input: &mut File, output: &mut File, expected_bytes: u64) -> io::R
         output.write_all(&buffer[..count])?;
         digest.update(&buffer[..count]);
         remaining -= count as u64;
+        progress(expected_bytes - remaining, expected_bytes);
     }
     if input.read(&mut [0_u8; 1])? != 0 {
         return Err(invalid("source size changed during acquisition"));
@@ -742,7 +842,7 @@ pub fn acquire_disk(source: &Path, output_parent: &Path) -> io::Result<Acquisiti
     let started = now_ms();
     let (staging, data) = stage(output_parent)?;
     let mut output = File::create_new(data.join("capture.dd"))?;
-    let sha256 = copy_image(&mut input, &mut output, size)?;
+    let sha256 = copy_image(&mut input, &mut output, size, |_, _| {})?;
     drop(output);
     if check()? != (size, identity) {
         return Err(invalid("block device changed during acquisition"));
@@ -886,6 +986,7 @@ pub fn verify_acquisition(directory: &Path) -> io::Result<ExportInventory> {
     struct Manifest {
         schema_version: u32,
         files: CapturedFiles,
+        inventory_sha256: Option<String>,
     }
     #[derive(serde::Deserialize)]
     struct CapturedFiles {
@@ -900,6 +1001,10 @@ pub fn verify_acquisition(directory: &Path) -> io::Result<ExportInventory> {
     let expected: Manifest = serde_json::from_slice(&content)?;
     let actual = inventory(&directory.join("data"))?;
     if expected.schema_version != 1
+        || expected
+            .inventory_sha256
+            .as_ref()
+            .is_some_and(|hash| hash != &inventory_digest(&actual))
         || actual.files.is_empty()
         || !actual.skipped.is_empty()
         || expected.files.files.len() != actual.files.len()

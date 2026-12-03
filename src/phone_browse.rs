@@ -6,10 +6,15 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::acquisition::run_adapter;
-use crate::android_wifi::adb_command;
+use crate::android_wifi::adb_device_command;
 use crate::catalogue::classify;
 use crate::source::invalid;
 use crate::{ExportFile, FileCategory, Transport, detect_devices, verify_file};
+
+mod live_gallery;
+pub use live_gallery::recover_live_gallery_cache;
+mod media_copies;
+pub use media_copies::find_android_media_copies;
 
 const RESULT_BYTES: usize = 24 * 1024 * 1024;
 
@@ -101,7 +106,7 @@ fn allowed_path(relative: &str) -> bool {
             .all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn trash_candidate(path: &str) -> bool {
+pub(crate) fn trash_candidate(path: &str) -> bool {
     let mut parts = path.rsplit('/');
     let name = parts.next().unwrap_or_default().to_ascii_lowercase();
     if let Some((expiry, original)) = name
@@ -306,7 +311,7 @@ fn query_media_store(id: &str, volume: &str, mount: &str, report: &mut LivePhone
     let script = format!(
         r#"realpath {mount}; content query --uri content://media/{database}/file --projection _id:is_trashed:date_expires:_data --where 'is_trashed=1' --extra 'android\:query-arg-match-trashed:i:3'"#
     );
-    let result = adb_command().and_then(|mut command| {
+    let result = adb_device_command(id).and_then(|mut command| {
         run_adapter(
             command.args(["-s", id, "exec-out", &script]),
             Duration::from_secs(25),
@@ -341,7 +346,7 @@ fn read_trash_dates(id: &str, mount: &str, report: &mut LivePhoneFiles) -> io::R
     done"#
     );
     let result = run_adapter(
-        adb_command()?.args(["-s", id, "exec-out", &script]),
+        adb_device_command(id)?.args(["-s", id, "exec-out", &script]),
         Duration::from_secs(35),
     )?;
     apply_deletion_dates(report, &result);
@@ -388,7 +393,7 @@ fn volume_root(volume: &str) -> io::Result<String> {
 pub fn android_shared_volumes(transport: Transport, id: &str) -> io::Result<Vec<String>> {
     require_android_phone(transport, id)?;
     let output = run_adapter(
-        adb_command()?.args([
+        adb_device_command(id)?.args([
             "-s",
             id,
             "exec-out",
@@ -486,7 +491,7 @@ fn read_listing(
         RESULT_BYTES + 1
     );
     let bytes = crate::acquisition::run_adapter_bytes(
-        adb_command()?.args(["-s", id, "exec-out", &script]),
+        adb_device_command(id)?.args(["-s", id, "exec-out", &script]),
         Duration::from_secs(180),
         None,
         (RESULT_BYTES + 1) as u64,
@@ -541,6 +546,10 @@ pub fn browse_android_files(
     browse_android_volume(transport, id, category, "internal", None)
 }
 
+fn valid_sha256(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -568,7 +577,7 @@ pub fn preview_volume_photo(
         MAX_BYTES + 1
     );
     let bytes = crate::acquisition::run_adapter_bytes(
-        adb_command()?.args(["-s", id, "exec-out", &script]),
+        adb_device_command(id)?.args(["-s", id, "exec-out", &script]),
         Duration::from_secs(30),
         None,
         MAX_BYTES,
@@ -611,7 +620,7 @@ pub fn device_screen_frame_sized(transport: Transport, id: &str, edge: u32) -> i
     }
     require_android_phone(transport, id)?;
     let bytes = crate::acquisition::run_adapter_bytes(
-        adb_command()?.args(["-s", id, "exec-out", "screencap", "-p"]),
+        adb_device_command(id)?.args(["-s", id, "exec-out", "screencap", "-p"]),
         Duration::from_secs(12),
         None,
         24 * 1024 * 1024,
@@ -679,9 +688,27 @@ pub fn export_volume_file(
     relative: &str,
     destination: &Path,
 ) -> io::Result<ExportFile> {
+    export_verified_volume_file(transport, id, volume, relative, destination, None, None)
+}
+
+/// Publish a verified copy only if it still matches the selected search result.
+pub fn export_verified_volume_file(
+    transport: Transport,
+    id: &str,
+    volume: &str,
+    relative: &str,
+    destination: &Path,
+    expected_sha256: Option<&str>,
+    expected_bytes: Option<u64>,
+) -> io::Result<ExportFile> {
     let mount = volume_root(volume)?;
     if !allowed_path(relative) {
         return Err(invalid("choose a file from a standard shared folder"));
+    }
+    if let Some(hash) = expected_sha256
+        && !valid_sha256(hash)
+    {
+        return Err(invalid("expected SHA-256 must have 64 hexadecimal digits"));
     }
     require_android_phone(transport, id)?;
     let remote = format!("{mount}/{relative}");
@@ -695,7 +722,7 @@ pub fn export_volume_file(
         .unwrap_or_else(|| Path::new("."));
     let staging = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
     let expected = run_adapter(
-        adb_command()?.args(["-s", id, "exec-out", &check]),
+        adb_device_command(id)?.args(["-s", id, "exec-out", &check]),
         Duration::from_secs(300),
     )?;
     let expected_digest = expected
@@ -704,7 +731,7 @@ pub fn export_volume_file(
         .filter(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .ok_or_else(|| invalid("the phone file is inaccessible or outside the shared folder"))?;
     run_adapter(
-        adb_command()?
+        adb_device_command(id)?
             .args(["-s", id, "pull", &remote])
             .arg(&staging),
         Duration::from_secs(30 * 60),
@@ -712,6 +739,13 @@ pub fn export_volume_file(
     let actual = verify_file(&staging)?;
     if !expected_digest.eq_ignore_ascii_case(&actual.sha256) {
         return Err(invalid("the exported file did not match its phone SHA-256"));
+    }
+    if expected_sha256.is_some_and(|hash| !hash.eq_ignore_ascii_case(&actual.sha256))
+        || expected_bytes.is_some_and(|length| length != actual.length)
+    {
+        return Err(invalid(
+            "The selected media has changed since the search. Search again before saving.",
+        ));
     }
     staging
         .persist_noclobber(destination)

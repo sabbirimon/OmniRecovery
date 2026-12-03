@@ -12,7 +12,8 @@ omnirecovery repair damaged.jpg --expected-sha256 ORIGINAL_SHA256
 | Input damage | Validation |
 | --- | --- |
 | Missing, truncated or checksum-damaged PNG `IEND` chunk | Reconstruct the canonical ending. Check all chunk CRCs, require a complete zlib stream with valid checksum and exact filtered pixel length, and decode the complete image |
-| One changed bit in a PNG `IDAT` chunk of up to 4 MiB, or its CRC field | Use the CRC-32 syndrome to locate a possible single-bit change. Require a SHA-256 match to the original before reporting restored bytes, then verify and decode |
+| Damaged CRC field on one PNG `IDAT` chunk with intact compressed pixels | Recompute the chunk CRC. Validate the independent zlib checksum, exact filtered pixel length, every chunk CRC, and full image decode. If a trusted original SHA-256 was supplied, require a match |
+| One changed bit in the payload of a PNG `IDAT` chunk of up to 4 MiB | Use the CRC-32 syndrome to locate a possible single-bit change. Require a SHA-256 match to the original before reporting restored bytes, then verify and decode |
 | Missing or truncated JPEG end marker | Reconstruct the marker, require a SHA-256 match to the original, and decode the complete file |
 | Incorrect RIFF size in supported PCM WAV | Derive the outer size from the standalone file length. Validate the format and sample alignment and require an exact original SHA-256 match |
 | Incorrect terminal `data` size, byte rate or alignment in supported PCM WAV | Derive a candidate size from the remaining bytes, or derive byte rate and alignment from sample rate, channels and sample width. Require validation and an exact original SHA-256 match |

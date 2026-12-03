@@ -135,7 +135,9 @@ fn query_for(kind: ArtifactKind) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-fn sqlite_records(path: &Path, kind: ArtifactKind, limit: usize) -> io::Result<ArtifactReport> {
+pub(crate) fn readonly_database_snapshot(
+    path: &Path,
+) -> io::Result<(tempfile::TempDir, Connection, String)> {
     for suffix in ["-wal", "-journal"] {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
@@ -184,6 +186,11 @@ fn sqlite_records(path: &Path, kind: ArtifactKind, limit: usize) -> io::Result<A
         .map_err(|_| invalid("could not initialize read-only SQLite inspection"))?;
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 1_048_576)
         .map_err(|_| invalid("could not limit SQLite values"))?;
+    Ok((private, db, format!("{:x}", digest.finalize())))
+}
+
+fn sqlite_records(path: &Path, kind: ArtifactKind, limit: usize) -> io::Result<ArtifactReport> {
+    let (_snapshot, db, source_sha256) = readonly_database_snapshot(path)?;
     let (mut table, mut sql, time_encoding) = query_for(kind);
     if matches!(kind, ArtifactKind::WhatsappDatabase) {
         let legacy: bool = db.query_row(
@@ -239,7 +246,7 @@ fn sqlite_records(path: &Path, kind: ArtifactKind, limit: usize) -> io::Result<A
     records.truncate(limit);
     Ok(ArtifactReport {
         kind,
-        source_sha256: format!("{:x}", digest.finalize()),
+        source_sha256,
         has_more,
         time_encoding,
         records,

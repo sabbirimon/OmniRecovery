@@ -6,7 +6,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::acquisition::run_adapter;
-use crate::android_wifi::adb_command;
+use crate::android_wifi::adb_device_command;
 use crate::phone_browse::require_android_phone;
 use crate::source::{invalid, open_image};
 use crate::{BackupReport, TransferProtection, Transport, package_transfer, verify_file};
@@ -100,14 +100,14 @@ pub fn package_android_folders(
              [ \"$path\" = \"$base/{directory}\" ] && printf yes; fi"
         );
         let exists = run_adapter(
-            adb_command()?.args(["-s", id, "shell", &check]),
+            adb_device_command(id)?.args(["-s", id, "shell", &check]),
             DEVICE_CHECK,
         )?;
         match exists.trim() {
             "no" => unavailable_folders.push(directory),
             "yes" => {
                 run_adapter(
-                    adb_command()?
+                    adb_device_command(id)?
                         .args(["-s", id, "pull", "-a", &source])
                         .arg(staging.path().join(directory)),
                     COPY_LIMIT,
@@ -149,7 +149,9 @@ pub fn deliver_phone_archive(archive: &Path, id: &str) -> io::Result<PhoneDelive
     let final_path = format!("{folder}/phone-transfer.omnibackup");
     let shell = |arguments: &[&str], timeout| {
         run_adapter(
-            adb_command()?.args(["-s", id, "shell"]).args(arguments),
+            adb_device_command(id)?
+                .args(["-s", id, "shell"])
+                .args(arguments),
             timeout,
         )
     };
@@ -158,7 +160,7 @@ pub fn deliver_phone_archive(archive: &Path, id: &str) -> io::Result<PhoneDelive
     })?;
     let publish = || -> io::Result<()> {
         run_adapter(
-            adb_command()?
+            adb_device_command(id)?
                 .args(["-s", id, "push"])
                 .arg(archive)
                 .arg(&pending),

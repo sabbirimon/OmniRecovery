@@ -27,6 +27,15 @@ pub(crate) fn inspect(
     file: &mut File,
     size: u64,
 ) -> io::Result<Option<PartitionMap>> {
+    inspect_with_sector_size(layout, file, size, 512)
+}
+
+pub(crate) fn inspect_with_sector_size(
+    layout: &Layout,
+    file: &mut File,
+    size: u64,
+    mbr_sector: u64,
+) -> io::Result<Option<PartitionMap>> {
     let observed = layout.observed_ranges();
     let read = |file: &mut File, offset: u64, length: usize| -> io::Result<Option<Vec<u8>>> {
         let Some(end) = offset.checked_add(length as u64) else {
@@ -92,17 +101,22 @@ pub(crate) fn inspect(
         return Ok(None);
     }
     let mut partitions = Vec::new();
+    let mut extended = false;
     let (records, _) = header[446..510].as_chunks::<16>();
     for (index, record) in records.iter().enumerate() {
         let kind = record[4];
         if !matches!(record[0], 0 | 0x80) {
             return Ok(None);
         }
-        if matches!(kind, 0 | 0x05 | 0x0f | 0x85 | 0xee) {
+        if matches!(kind, 0x05 | 0x0f | 0x85) {
+            extended = true;
             continue;
         }
-        let offset = u64::from(le32(record, 8)) * 512;
-        let length = u64::from(le32(record, 12)) * 512;
+        if matches!(kind, 0 | 0xee) {
+            continue;
+        }
+        let offset = u64::from(le32(record, 8)) * mbr_sector;
+        let length = u64::from(le32(record, 12)) * mbr_sector;
         if offset == 0 || length == 0 || offset + length > size {
             return Ok(None);
         }
@@ -114,7 +128,7 @@ pub(crate) fn inspect(
         });
     }
     partitions.sort_unstable_by_key(|p| p.offset);
-    if partitions.is_empty()
+    if (partitions.is_empty() && !extended)
         || partitions
             .windows(2)
             .any(|pair| pair[0].offset + pair[0].length > pair[1].offset)
@@ -123,8 +137,12 @@ pub(crate) fn inspect(
     }
     Ok(Some(PartitionMap {
         scheme: "mbr",
-        sector_bytes: 512,
-        primary_status: "geometry_checked",
+        sector_bytes: mbr_sector,
+        primary_status: if extended {
+            "extended_partition_requires_offset"
+        } else {
+            "geometry_checked"
+        },
         backup_status: "not_applicable",
         partitions,
     }))

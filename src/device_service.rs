@@ -168,7 +168,7 @@ pub struct AndroidDetails {
 }
 
 fn android_shell(id: &str, args: &[&str]) -> io::Result<String> {
-    let mut command = crate::android_wifi::adb_command()?;
+    let mut command = crate::android_wifi::adb_device_command(id)?;
     command.args(["-s", id, "shell"]).args(args);
     run_adapter(&mut command, Duration::from_secs(8))
 }
@@ -393,7 +393,10 @@ pub fn start_android_preview(
     }
     adapter_command("scrcpy")?
         .env("ADB", find_helper("adb")?)
-        .env("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
+        .env(
+            "ADB_SERVER_SOCKET",
+            format!("tcp:127.0.0.1:{}", crate::android_wifi::adb_port_for(id)?),
+        )
         .env_remove("ANDROID_SERIAL")
         .env_remove("SCRCPY_SERVER_PATH")
         .args([

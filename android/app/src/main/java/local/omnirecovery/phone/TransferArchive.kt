@@ -206,9 +206,20 @@ internal object TransferArchive {
         return try { SecretKeySpec(keyBytes, "AES") } finally { keyBytes.fill(0) }
     }
 
+    /** Preserve the provider's name when it fits the portable archive, including across albums. */
+    fun selectedMediaName(displayName: String?, extension: String?, index: Int, used: MutableSet<String>): String {
+        if (displayName != null && portableSegment(displayName) && used.add(displayName.lowercase(java.util.Locale.ROOT))) return displayName
+        val suffix = extension?.takeIf { it.length in 1..12 && it.all { c -> c in 'a'..'z' || c in '0'..'9' } } ?: "bin"
+        var number = index
+        while (true) {
+            val name = "selected-media-${number++}.$suffix"
+            if (used.add(name)) return name
+        }
+    }
+
     private fun portableSegment(segment: String): Boolean = segment.isNotEmpty() &&
         segment.toByteArray(Charsets.UTF_8).size <= 255 && !segment.endsWith('.') && !segment.endsWith(' ') && !reservedDeviceName(segment) &&
-        segment.none { it.isISOControl() || it in "\\:*?\"<>|" }
+        segment.none { it.isISOControl() || it in "/\\:*?\"<>|" }
 
     private fun reservedDeviceName(segment: String): Boolean {
         val stem = asciiFold(segment.substringBefore('.').trimEnd(' '))

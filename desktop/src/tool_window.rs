@@ -3,7 +3,7 @@ use std::process::Command;
 use omnirecovery::{Transport, detect_devices};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{App, Manager, State};
+use tauri::{App, AppHandle, Manager, State};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct PhoneStart {
@@ -190,33 +190,79 @@ pub(super) fn tool_startup(startup: State<'_, Startup>) -> Option<ToolStart> {
     startup.0.clone()
 }
 
-fn spawn_window(arguments: &[&str]) -> Result<(), String> {
+pub(super) fn window_slot(app: &AppHandle, name: &str) -> Result<Option<std::fs::File>, String> {
+    let dir = app.path().app_local_data_dir().map_err(super::error)?;
+    std::fs::create_dir_all(&dir).map_err(super::error)?;
+    lock_slot(&dir.join(name))
+}
+
+fn lock_slot(path: &std::path::Path) -> Result<Option<std::fs::File>, String> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(super::error)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(err) => Err(super::error(err)),
+    }
+}
+
+fn spawn_window(app: &AppHandle, arguments: &[&str]) -> Result<bool, String> {
+    let Some(slot) = window_slot(app, "detached-workspace.lock")? else {
+        return Ok(false);
+    };
     let executable = std::env::current_exe().map_err(super::error)?;
     // Each tool keeps its own selections and running jobs, even after the Toolbox closes.
-    let mut child = Command::new(executable)
-        .args(arguments)
-        .spawn()
-        .map_err(super::error)?;
+    let mut command = Command::new(executable);
+    #[cfg(target_os = "macos")]
+    {
+        let routes = omnirecovery::android_usb::private_usb_routes();
+        if !routes.is_empty() {
+            command.env(
+                "OMNIRECOVERY_PARENT_USB_ROUTES",
+                serde_json::to_string(&routes).map_err(super::error)?,
+            );
+        }
+    }
+    let mut child = command.args(arguments).spawn().map_err(super::error)?;
     std::thread::spawn(move || {
         let _ = child.wait();
+        drop(slot);
     });
-    Ok(())
+    Ok(true)
 }
 
 #[tauri::command]
-pub(super) fn open_tool_window(view: String, scan_source: Option<String>) -> Result<(), String> {
+pub(super) fn open_tool_window(
+    app: AppHandle,
+    startup: State<'_, Startup>,
+    view: String,
+    scan_source: Option<String>,
+) -> Result<bool, String> {
+    if startup.0.is_some() {
+        return Ok(false);
+    }
     let target = tool(&view, scan_source.as_deref())?;
     let mut arguments = vec!["--tool-window", target.view];
     arguments.extend(target.scan_source);
-    spawn_window(&arguments)
+    spawn_window(&app, &arguments)
 }
 
 #[tauri::command]
 pub(super) async fn open_phone_window(
+    app: AppHandle,
+    startup: State<'_, Startup>,
     transport: Transport,
     id: String,
     category: Option<String>,
 ) -> Result<(), String> {
+    if startup.0.is_some() {
+        return Err("Use the current phone workspace.".into());
+    }
     let target = phone_start(transport, id, category.as_deref())?;
     let phone = target.phone.ok_or("Choose a phone.")?;
     super::work(move || {
@@ -239,7 +285,7 @@ pub(super) async fn open_phone_window(
             &phone.id,
         ];
         arguments.extend(target.phone_category);
-        spawn_window(&arguments)
+        if spawn_window(&app, &arguments)? { Ok(()) } else { Err("A detached workspace is already open. Use the current window or close the detached workspace.".into()) }
     })
     .await
 }
@@ -247,6 +293,16 @@ pub(super) async fn open_phone_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_lease_per_window_kind_and_reusable_after_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("window.lock");
+        let first = lock_slot(&path).unwrap().unwrap();
+        assert!(lock_slot(&path).unwrap().is_none());
+        drop(first);
+        assert!(lock_slot(&path).unwrap().is_some());
+    }
 
     #[test]
     fn opens_only_known_local_views_and_supported_source_hints() {

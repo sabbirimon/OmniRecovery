@@ -6,12 +6,19 @@
 
 | Platform | Package | Start |
 | --- | --- | --- |
-| macOS | Universal `.dmg` | Drag the app to Applications. Open **OmniRecovery** and select **Toolbox → Scan media → Try demo** |
+| macOS | Universal installer `.pkg` or portable app archive `.zip` | Run the installer, or extract the archive and open **OmniRecovery.app**. Choose **Toolbox → Scan media → Try demo** |
 | Windows x64 | Portable ZIP or desktop `.exe` | Use the Windows setup guide to configure Android Platform-Tools, OEM USB drivers, and scrcpy. The CLI emits JSON. [Windows setup](windows-setup.md) |
 | Linux x64 | Desktop and CLI `.deb`, or standalone CLI `.tar.gz` | Install the Debian package and open **OmniRecovery** from the desktop menu, or run the standalone `omnirecovery` CLI |
 | Android | Debug companion `.apk` | Inspect selected accessible files, create encrypted file backups, or verify and restore transfer archives |
 
 See the [visual guide](visual-guide.md) for navigation. Use trusted, immutable inputs for evidence examination. The desktop distribution is a development build. The macOS bundle has no Developer ID notarization and the Android APK is debug signed.
+
+## Use chat and choose a local model
+
+1. In **Toolbox → AI chat**, enter a request and choose **Open chat**. To see available operations and setting values, type `/commands` or open **Browse commands and settings**. Typing a draft on the Toolbox leaves it available for review.
+2. With an authorized Android selected, try `Check phone trash`. Choose **Review command** and **Apply plan**. The result in chat comes from that phone. To find a named file, try `Find copies of holiday.jpg in Pictures on my phone`.
+3. To enable local model answers, start Ollama on this computer and open **Toolbox → Manage models**. Choose an installed model under **Default assistant**, or download one from the dashboard. The recommendation includes an approximate download size. The progress bar tracks the current layer.
+4. With a model selected, prefix an explicit command with `/run`, for example `/run Set USB mirror quality to Balanced`. To change the default from chat, type `Set default model to qwen2.5:0.5b` with that tag installed. Type `Turn AI off` to return to built-in commands. [Assistant modes and model sizes](automation.md)
 
 ## Scan, preview and recover
 

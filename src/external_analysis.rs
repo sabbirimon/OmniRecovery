@@ -4,6 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod combined;
+pub use combined::{CombinedMediaReport, combined_media_scan_with_progress};
+mod deleted;
+pub use deleted::{
+    DeletedBatchProgress, DeletedBatchReport, recover_deleted_batch,
+    recover_deleted_batch_with_progress,
+};
+
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -31,6 +39,18 @@ impl LeappEngine {
 pub enum LeappInput {
     Fs,
     Itunes,
+}
+
+// Bad filesystem metadata, absent optional helpers and bounded engine timeouts may
+// leave other scan methods useful. Propagate storage, write and permission errors.
+fn recoverable_scan_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidData
+            | io::ErrorKind::Unsupported
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::UnexpectedEof
+    )
 }
 
 fn write_analysis(directory: &Path, details: &impl Serialize) -> io::Result<()> {
@@ -217,11 +237,39 @@ pub(crate) fn stage_raw_image(
     sector_offset: u64,
     sector_size: u32,
 ) -> io::Result<(tempfile::TempDir, PathBuf, String)> {
+    stage_raw_image_progress(image, output_parent, sector_offset, sector_size, |_, _| {})
+}
+
+fn stage_raw_image_progress(
+    image: &Path,
+    output_parent: &Path,
+    sector_offset: u64,
+    sector_size: u32,
+    progress: impl FnMut(u64, u64),
+) -> io::Result<(tempfile::TempDir, PathBuf, String)> {
+    stage_image_progress(
+        image,
+        output_parent,
+        sector_offset,
+        sector_size,
+        false,
+        progress,
+    )
+}
+
+fn stage_image_progress(
+    image: &Path,
+    output_parent: &Path,
+    sector_offset: u64,
+    sector_size: u32,
+    allow_sparse: bool,
+    progress: impl FnMut(u64, u64),
+) -> io::Result<(tempfile::TempDir, PathBuf, String)> {
     if !matches!(sector_size, 512 | 4096) {
         return Err(invalid("sector size must be 512 or 4096 bytes"));
     }
     let mut source = open_image(image)?;
-    if crate::source::is_sparse_image(&mut source)? {
+    if !allow_sparse && crate::source::is_sparse_image(&mut source)? {
         return Err(invalid("choose a regular raw image"));
     }
     let source_size = source.metadata()?.len();
@@ -235,7 +283,7 @@ pub(crate) fn stage_raw_image(
     let evidence = tempfile::Builder::new()
         .prefix("omnirecovery-raw-input-")
         .tempdir_in(&output_parent)?;
-    let copy = crate::acquire_image(image, evidence.path())?;
+    let copy = crate::acquisition::acquire_image_with_progress(image, evidence.path(), progress)?;
     let path = copy.output.join("data/capture.dd");
     let input_sha256 = copy.files.files["capture.dd"].sha256.clone();
     Ok((evidence, path, input_sha256))
@@ -364,7 +412,7 @@ pub fn tsk_recover(
 pub(crate) fn wait_recovery_helper(
     command: &mut Command,
     timeout: Duration,
-    within_limit: impl Fn() -> io::Result<bool>,
+    mut within_limit: impl FnMut() -> io::Result<bool>,
 ) -> io::Result<()> {
     let mut child = command.stdin(Stdio::null()).stderr(Stdio::null()).spawn()?;
     let start = Instant::now();
@@ -437,49 +485,145 @@ pub fn photorec_carve_format(
     output_parent: &Path,
     format: &str,
 ) -> io::Result<AcquisitionReport> {
-    let filter = match format {
-        "all" => "everything,enable".to_owned(),
+    photorec_carve_with_progress(image, output_parent, format, |_, _, _, _| {})
+}
+
+// PhotoRec 7.2 file-family identifiers. Several containers hold both sound and pictures.
+fn photorec_filter(format: &str) -> io::Result<String> {
+    const PHOTOS: &[&str] = &[
+        "jpg", "png", "gif", "tif", "bmp", "mov", "riff", "psd", "raf", "orf", "mrw", "rw2", "x3f",
+        "crw", "bpg", "pcx",
+    ];
+    const VIDEO: &[&str] = &[
+        "mov", "riff", "mkv", "mpg", "m2ts", "ts", "flv", "asf", "ogg", "dv", "ari", "mlv",
+    ];
+    const AUDIO: &[&str] = &[
+        "mov", "riff", "ogg", "mp3", "flac", "aif", "ape", "au", "caf", "mid", "amr", "asf", "dss",
+        "ds2",
+    ];
+    let groups: &[&[&str]] = match format {
+        "all" => return Ok("everything,enable".into()),
+        "media" => &[PHOTOS, VIDEO, AUDIO],
+        "photos" => &[PHOTOS],
+        "videos" => &[VIDEO],
+        "audio" => &[AUDIO],
         "pdf" | "zip" | "doc" | "gif" | "tif" | "psd" | "mp3" | "flac" | "ogg" | "7z" | "rar" => {
-            format!("everything,disable,{format},enable")
+            return Ok(format!("everything,disable,{format},enable"));
         }
         _ => return Err(invalid("unknown PhotoRec format")),
     };
+    let mut filter = String::from("everything,disable");
+    for family in groups
+        .iter()
+        .flat_map(|group| group.iter())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        filter.push_str(&format!(",{family},enable"));
+    }
+    Ok(filter)
+}
+
+fn run_photorec_staged(
+    command: &mut Command,
+    path: &Path,
+    work: &Path,
+    data: &Path,
+    filter: &str,
+    mut within_limit: impl FnMut() -> io::Result<bool>,
+) -> io::Result<()> {
+    let stdout = tempfile::tempfile()?;
+    command
+        .current_dir(work)
+        .env("TERM", "dumb")
+        .args(["/d"])
+        .arg(data.join("carved"))
+        .arg("/cmd")
+        .arg(path)
+        .arg(format!(
+            "partition_none,options,keep_corrupted_file_no,fileopt,{filter},wholespace,search"
+        ))
+        .stdout(Stdio::from(stdout.try_clone()?));
+    wait_recovery_helper(command, Duration::from_secs(600), || {
+        Ok(stdout.metadata()?.len() <= 8 * 1024 * 1024 && within_limit()?)
+    })
+}
+
+pub fn photorec_carve_with_progress(
+    image: &Path,
+    output_parent: &Path,
+    format: &str,
+    mut progress: impl FnMut(&str, &str, u64, Option<u64>),
+) -> io::Result<AcquisitionReport> {
+    let filter = photorec_filter(format)?;
     let started = now_ms();
     let mut command = adapter_command(if cfg!(windows) {
         "photorec_win"
     } else {
         "photorec"
     })?;
-    let (evidence, path, input_sha256) = stage_raw_image(image, output_parent, 0, 512)?;
+    progress(
+        "staging",
+        "Making and hashing a working copy of the raw image",
+        0,
+        None,
+    );
+    let (evidence, path, input_sha256) =
+        stage_raw_image_progress(image, output_parent, 0, 512, |done, total| {
+            progress("staging", "Copying raw image bytes", done, Some(total))
+        })?;
     let (result, data) = stage(output_parent)?;
-    let stdout = tempfile::tempfile()?;
-    command
-        .current_dir(evidence.path())
-        .env("TERM", "dumb")
-        .args(["/d"])
-        .arg(data.join("carved"))
-        .arg("/cmd")
-        .arg(&path)
-        .arg(format!(
-            "partition_none,options,keep_corrupted_file_no,fileopt,{filter},wholespace,search"
-        ))
-        .stdout(Stdio::from(stdout.try_clone()?));
-    wait_recovery_helper(&mut command, Duration::from_secs(600), || {
-        Ok(stdout.metadata()?.len() <= 8 * 1024 * 1024)
+    progress(
+        "carving",
+        "PhotoRec is searching the image for file signatures",
+        0,
+        None,
+    );
+    run_photorec_staged(&mut command, &path, evidence.path(), &data, &filter, || {
+        Ok(true)
     })?;
+    progress(
+        "verifying",
+        "Checking image integrity and hashing the candidate files",
+        0,
+        None,
+    );
     check_staged_image(&path, &input_sha256)?;
     let carved = inventory(&data)?;
-    let matches = carved
+    // Families like RIFF can also produce non-media. Apply scope to the helper's
+    // classified outputs inside our temporary staging tree before publishing it.
+    if !carved.skipped.is_empty() {
+        return Err(invalid(
+            "PhotoRec output contained unreadable or special entries",
+        ));
+    }
+    let media_scope = matches!(format, "photos" | "videos" | "audio" | "media");
+    let mut outside_scope = 0;
+    let mut items = Vec::new();
+    for (name, file) in carved
         .files
-        .keys()
-        .filter(|p| p.starts_with("carved.") && !p.ends_with("/report.xml"))
-        .count();
+        .iter()
+        .filter(|(p, _)| p.starts_with("carved.") && !p.ends_with("/report.xml"))
+    {
+        let ext = Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let category = deleted::media_group(&ext);
+        if media_scope && (category.is_empty() || (format != "media" && format != category)) {
+            fs::remove_file(data.join(name))?;
+            outside_scope += 1;
+        } else {
+            items.push(json!({"saved":name, "bytes":file.length, "sha256":file.sha256, "provenance":"signature_candidate"}));
+        }
+    }
+    let matches = items.len();
     if matches == 0 && !carved.files.keys().any(|p| p.ends_with("/report.xml")) {
         return Err(invalid("PhotoRec did not produce a completion report"));
     }
     write_analysis(
         &data,
-        &json!({"adapter": "photorec", "source_sha256": input_sha256, "filter":format, "candidates":matches,
+        &json!({"adapter": "photorec", "source_sha256": input_sha256, "filter":format, "candidates":matches,"out_of_scope_candidates":outside_scope,"items":items,
         "interpretation": "Whole-image carving candidates. Allocation and deletion status are unknown."}),
     )?;
     let files = inventory(&data)?;

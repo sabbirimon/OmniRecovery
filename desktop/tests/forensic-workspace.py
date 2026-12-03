@@ -36,12 +36,10 @@ with sync_playwright() as p:
     expect(q("#phone-screen-frame")).to_be_visible()
     expect(q("#phone-art-caption")).to_contain_text("Live screen")
     q("#phone-quick-actions button").filter(has_text="Find trashed files").click()
-    assert (
-        page.evaluate(
-            "calls.filter(x=>x.name==='open_phone_window').at(-1).args.category"
-        )
-        == "trash"
-    )
+    expect(q("#phone-files")).to_be_visible()
+    expect(q("#phone-live-rows")).to_contain_text("MediaStore")
+    assert page.evaluate("calls.filter(x=>x.name==='browse_phone').at(-1).args.category") == "trash"
+    assert not page.evaluate("calls.some(x=>x.name==='open_phone_window')")
     q("[data-view=capture]").click()
     expect(q("#phone-screen-frame")).to_be_hidden()
     expect(q("#acquisition-form")).to_be_hidden()

@@ -133,6 +133,7 @@ function clearPreview() {
 }
 
 function resetScan() {
+  el('scan-progress-review').hidden = true;
   scanReport = null;
   el('carve-result').hidden=true;
   clearPreview();
@@ -160,13 +161,13 @@ el('scan-media').addEventListener('change',()=>{resetScan();updateImageMethod();
 async function scan() {
   resetScan();
   if(el('scan-media').value.startsWith('carve-')){
-    const report=await invoke('carve_scan_image',{format:el('scan-media').value.slice(6)});
+    const report=await runMediaJob('scan','carve_scan_image',{format:el('scan-media').value.slice(6)});
     if (!report) return '';
     el('carve-result').hidden=false;
     el('carve-result').textContent=report.candidates+' carved candidates · '+report.output;
     return 'PhotoRec finished.';
   }
-  scanReport = await invoke('scan_image', {storage: el('storage').value, offset: readBound('offset', 0), length: readBound('length', null), media: el('scan-media').value || null});
+  scanReport = await runMediaJob('scan','scan_image', {storage: el('storage').value, offset: readBound('offset', 0), length: readBound('length', null), media: el('scan-media').value || null});
   metrics('scan-metrics', [
     ['Validated findings', number.format(scanReport.findings.length)],
     ['Rejected candidates', number.format(scanReport.rejected.length)],
@@ -271,7 +272,7 @@ for (const [id, kind] of [['save-scan-report','scan'], ['save-compare-report','c
 
 for (const [id, repair] of [['save-finding', false], ['save-repaired', true]]) {
   el(id).addEventListener('click', () => run(repair ? 'Choose where to save the repaired copy…' : 'Choose a destination on a different physical drive…', async () => {
-    const name = await invoke('save_media', {repair, index: repair ? 0 : activeFinding});
+    const name = await runMediaJob(repair ? 'repair' : 'scan', 'save_media', {repair, index: repair ? 0 : activeFinding});
     return name ? `Verified and saved ${name}.` : '';
   }));
 }
@@ -303,6 +304,7 @@ function renderComparison(result, source = 'Independently acquired sources') {
 }
 
 function resetRepair() {
+  el('repair-progress-review').hidden = true;
   repairReport = null;
   el('repair-output').hidden = true;
   el('repair-picture').hidden = true;
@@ -323,7 +325,7 @@ async function assessRepair(saveAutomatically) {
   if (repairReport.status === 'repair_available') {
     el('save-repaired').hidden = false;
     if (saveAutomatically) {
-      const name = await invoke('save_media', {repair: true, index: 0});
+      const name = await runMediaJob('repair','save_media', {repair: true, index: 0});
       return name ? `Verified and saved ${name}.` : 'Repair available. Choose Save repaired file to finish.';
     }
     if (['jpeg', 'png'].includes(repairReport.media_type)) {

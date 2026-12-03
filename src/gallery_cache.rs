@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::acquisition::{finish, now_ms, stage};
 use crate::media::{MAX_CANDIDATE_BYTES, signatures};
 use crate::source::{invalid, open_image, same_file_state};
-use crate::{AcquisitionReport, MediaType, inventory};
+use crate::{AcquisitionReport, inventory};
 
 const DATA_MAGIC: u32 = 0xbd248510;
 const INDEX_MAGIC: u32 = 0xb3273030;
@@ -121,7 +121,7 @@ fn inspect_record(
     if length > MAX_CANDIDATE_BYTES + MAX_REFERENCE {
         return Ok(Some((end, None)));
     }
-    let prefix_end = length.min(MAX_REFERENCE + 8);
+    let prefix_end = length.min(MAX_REFERENCE + 18);
     let candidate = signatures(&payload[..prefix_end], prefix_end, None)
         .find(|(pos, kind)| *pos <= MAX_REFERENCE && kind.is_photo());
     let Some((offset, kind)) = candidate else {
@@ -130,7 +130,7 @@ fn inspect_record(
     let Ok(image) = kind.validate(&payload[offset..]) else {
         return Ok(Some((end, None)));
     };
-    let suffix = if kind == MediaType::Png { "png" } else { "jpg" };
+    let suffix = kind.extension();
     let filename = format!("thumbnail-{at:08x}.{suffix}");
     fs::write(dest.join(&filename), &image.bytes)?;
     let prefix = &payload[..offset];
@@ -157,7 +157,28 @@ fn inspect_record(
 
 /// Inspect a saved Gallery2 region. A matching sibling .idx selects indexed records for this region.
 pub fn extract_gallery_cache(source: &Path, output_parent: &Path) -> io::Result<AcquisitionReport> {
-    let started = now_ms();
+    extract_gallery_cache_as(
+        source,
+        output_parent,
+        source.display().to_string(),
+        None,
+        now_ms(),
+        |_, _| {},
+    )
+    .map(|(report, _)| report)
+}
+
+pub(crate) const REGION_LIMIT: usize = 256 * 1024 * 1024;
+pub(crate) const INDEX_LIMIT: usize = 32 + MAX_RECORDS * 24;
+
+pub(crate) fn extract_gallery_cache_as(
+    source: &Path,
+    output_parent: &Path,
+    source_label: String,
+    origin: Option<Value>,
+    started: u64,
+    mut progress: impl FnMut(u64, u64),
+) -> io::Result<(AcquisitionReport, Value)> {
     let region = match source.extension().and_then(|s| s.to_str()) {
         Some("0") => 0,
         Some("1") => 1,
@@ -167,11 +188,11 @@ pub fn extract_gallery_cache(source: &Path, output_parent: &Path) -> io::Result<
             ));
         }
     };
-    let bytes = read_bounded(source, 256 * 1024 * 1024)?;
+    let bytes = read_bounded(source, REGION_LIMIT)?;
     if bytes.len() < 4 || word(&bytes, 0) != DATA_MAGIC {
         return Err(invalid("Invalid Gallery2 data magic"));
     }
-    let index = match read_bounded(&source.with_extension("idx"), 32 + MAX_RECORDS * 24) {
+    let index = match read_bounded(&source.with_extension("idx"), INDEX_LIMIT) {
         Ok(data) => Some(parse_index(&data, region, bytes.len())?),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
@@ -196,6 +217,9 @@ pub fn extract_gallery_cache(source: &Path, output_parent: &Path) -> io::Result<
             break;
         };
         examined += 1;
+        if examined == 1 || examined % 128 == 0 {
+            progress(position as u64, end as u64);
+        }
         if examined > MAX_RECORDS {
             return Err(invalid("Gallery cache record limit exceeded"));
         }
@@ -218,26 +242,32 @@ pub fn extract_gallery_cache(source: &Path, output_parent: &Path) -> io::Result<
             }
         }
     }
-    let details = json!({"source_sha256":hex::encode(Sha256::digest(&bytes)), "region":region,
+    progress(position as u64, end as u64);
+    let mut details = json!({"source_sha256":hex::encode(Sha256::digest(&bytes)), "region":region,
         "index_sha256":index.as_ref().map(|idx| &idx.sha256), "source_bytes":bytes.len(),
         "mode":if index.is_some() {"indexed"} else {"sequential"},
         "records_examined":examined, "rejected_records":rejected, "partial":rejected>0, "thumbnails":records.len(),
         "interpretation":"Gallery cache previews. The original media's availability and deletion time are unknown.",
         "records":records});
+    if let Some(origin) = origin {
+        details["phone_source"] = origin;
+    }
     fs::write(
         data.join("gallery-records.json"),
         serde_json::to_vec_pretty(&details)?,
     )?;
+    details.as_object_mut().unwrap().remove("records");
     let files = inventory(&data)?;
-    finish(
+    let report = finish(
         staging,
         files,
         "gallery2_thumbnails",
-        source.display().to_string(),
+        source_label,
         "Android Gallery2 cache region",
         started,
         "checksummed_records_and_hashed_outputs",
-    )
+    )?;
+    Ok((report, details))
 }
 
 #[cfg(test)]

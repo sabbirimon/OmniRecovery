@@ -1,6 +1,7 @@
 package local.omnirecovery.phone
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -8,8 +9,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.View
@@ -34,6 +37,7 @@ class MainActivity : Activity() {
     private var archive: Uri? = null
     private var destination: Uri? = null
     private var backupFiles: List<Uri> = emptyList()
+    private var backupMedia: List<Uri> = emptyList()
     private lateinit var password: EditText
     private lateinit var status: TextView
     private lateinit var pickArchive: Button
@@ -41,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var restore: Button
     private lateinit var verify: Button
     private lateinit var pickBackupFiles: Button
+    private lateinit var pickBackupMedia: Button
+    private lateinit var backupSelection: TextView
     private lateinit var createBackup: Button
     private lateinit var backupPassword: EditText
     private lateinit var backupConfirm: EditText
@@ -141,9 +147,15 @@ class MainActivity : Activity() {
         body.addView(verifyCard, row(top = 12))
 
         val backupCard = card("Create a phone file backup")
-        backupCard.addView(label("Select photos, videos, or other files. The desktop app can restore the resulting archive.", 14f, MUTED), row(top = 4))
-        pickBackupFiles = action("Choose files", false) { chooseBackupFiles() }
+        backupCard.addView(label("Back up selected items for desktop restore. The photo picker can include photos and videos from a connected provider.", 14f, MUTED), row(top = 4))
+        pickBackupMedia = action("Choose photos and videos", false) { chooseBackupMedia() }
+        backupCard.addView(pickBackupMedia, row(top = 8))
+        pickBackupFiles = action("Choose local files", false) { chooseBackupFiles() }
         backupCard.addView(pickBackupFiles, row(top = 8))
+        backupSelection = label("No items selected.", 14f, MUTED).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        backupCard.addView(backupSelection, row(top = 7))
         backupPassword = passphraseField("New backup passphrase")
         backupConfirm = passphraseField("Repeat passphrase")
         backupCard.addView(backupPassword, row(top = 7))
@@ -194,6 +206,33 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
+    private fun chooseBackupMedia() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val limit = minOf(MAX_SELECTION, MediaStore.getPickImagesMaxLimit())
+            val picker = Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                if (limit > 1) putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit)
+            }
+            try {
+                startActivityForResult(picker, PICK_BACKUP_MEDIA)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // A device without the system photo picker can offer document providers.
+            }
+        }
+        val documents = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        try {
+            startActivityForResult(documents, PICK_BACKUP_MEDIA)
+        } catch (_: ActivityNotFoundException) {
+            backupSelection.text = "This device has no photo or document picker available."
+        }
+    }
+
+    @Suppress("DEPRECATION")
     private fun chooseBackupOutput() {
         val valid = backupPassword.length() in 12..128 &&
             (0 until backupPassword.length()).all { backupPassword.text[it] in ' '..'~' }
@@ -231,12 +270,25 @@ class MainActivity : Activity() {
             saveInspection(output)
             return
         }
-        if (requestCode == PICK_BACKUP_FILES) {
-            backupFiles = data?.clipData?.let { clip ->
-                (0 until minOf(clip.itemCount, 1025)).map { clip.getItemAt(it).uri }.distinct()
+        if (requestCode == PICK_BACKUP_FILES || requestCode == PICK_BACKUP_MEDIA) {
+            val clip = data?.clipData
+            if (clip != null && clip.itemCount > MAX_SELECTION) {
+                backupSelection.text = "Choose up to 1,024 items for a backup."
+                return
+            }
+            val uris = clip?.let { selection ->
+                (0 until selection.itemCount).mapNotNull { selection.getItemAt(it).uri }
             } ?: listOfNotNull(data?.data)
-            if (backupFiles.size > 1024) backupFiles = emptyList()
-            pickBackupFiles.text = if (backupFiles.isEmpty()) "Choose up to 1,024 files" else "${backupFiles.size} files selected"
+            val chosen = uris.filter { it.scheme == ContentResolver.SCHEME_CONTENT }.distinct()
+            if (chosen.isEmpty()) return
+            val other = if (requestCode == PICK_BACKUP_FILES) backupMedia else backupFiles
+            val count = (other + chosen).distinct().size
+            if (count > MAX_SELECTION) {
+                backupSelection.text = "Choose up to 1,024 items across both pickers."
+                return
+            }
+            if (requestCode == PICK_BACKUP_FILES) backupFiles = chosen else backupMedia = chosen
+            backupSelection.text = if (count == 1) "1 item selected." else "$count items selected."
             updateControls()
             return
         }
@@ -309,6 +361,7 @@ class MainActivity : Activity() {
 
     private fun startBackup(output: Uri) {
         val files = backupFiles
+        val media = backupMedia.filterNot(files.toSet()::contains)
         val passphrase = CharArray(backupPassword.length()) { backupPassword.text[it] }
         backupPassword.text.clear()
         backupConfirm.text.clear()
@@ -318,10 +371,17 @@ class MainActivity : Activity() {
         executor.execute {
             var cached: File? = null
             val message = try {
+                fun input(uri: Uri, name: String) = ArchiveInput(name) {
+                    contentResolver.openInputStream(uri) ?: throw IOException("Could not open selected item")
+                }
                 val inputs = files.map { uri ->
-                    ArchiveInput(displayName(uri) ?: throw IOException("Missing filename")) {
-                        contentResolver.openInputStream(uri) ?: throw IOException("Could not open selected file")
-                    }
+                    input(uri, displayName(uri) ?: throw IOException("Missing filename"))
+                }.toMutableList()
+                val used = inputs.mapTo(HashSet()) { it.name.lowercase(Locale.ROOT) }
+                media.forEachIndexed { index, uri ->
+                    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri))
+                    val name = TransferArchive.selectedMediaName(displayName(uri), extension, index + 1, used)
+                    inputs.add(input(uri, name))
                 }
                 val file = File.createTempFile("backup-", ".encrypted", cacheDir)
                 cached = file
@@ -398,9 +458,10 @@ class MainActivity : Activity() {
         restore.isEnabled = !running && archive != null && destination != null
         verify.isEnabled = !running && archive != null
         pickBackupFiles.isEnabled = !running
+        pickBackupMedia.isEnabled = !running
         backupPassword.isEnabled = !running
         backupConfirm.isEnabled = !running
-        createBackup.isEnabled = !running && backupFiles.isNotEmpty()
+        createBackup.isEnabled = !running && (backupFiles.isNotEmpty() || backupMedia.isNotEmpty())
         progress.visibility = if (running) View.VISIBLE else View.GONE
     }
 
@@ -538,6 +599,8 @@ class MainActivity : Activity() {
         const val CREATE_BACKUP = 13
         const val PICK_INSPECT_FILES = 14
         const val SAVE_INSPECTION = 15
+        const val PICK_BACKUP_MEDIA = 16
+        const val MAX_SELECTION = 1024
         val BACKGROUND = Color.rgb(242, 247, 252)
         val NAVY = Color.rgb(20, 45, 82)
         val BLUE = Color.rgb(34, 87, 207)

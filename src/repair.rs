@@ -143,6 +143,7 @@ fn repair(input: &[u8], report: &mut RepairReport) -> Option<Vec<u8>> {
     }
     report.reason = "damage_outside_supported_patterns_or_validation_failed";
     let trials = match media {
+        MediaType::Bmp => return None,
         MediaType::Png => png_trials(input, report.expected_sha256.is_some()),
         MediaType::Jpeg if report.expected_sha256.is_some() => jpeg_trials(input),
         MediaType::Jpeg => {
@@ -457,21 +458,29 @@ fn png_trials(input: &[u8], has_reference: bool) -> Vec<RepairTrial> {
         };
         let actual_crc = crc32fast::hash(&tail[4..8 + data.len()]);
         if actual_crc != stored_crc {
-            if !has_reference
-                || kind != b"IDAT"
-                || data.len() > MAX_BIT_REPAIR_CHUNK
-                || bad_idat.is_some()
-            {
+            if kind != b"IDAT" || bad_idat.is_some() {
                 return Vec::new();
             }
-            bad_idat = Some((offset + 8, data.len(), actual_crc ^ stored_crc));
+            bad_idat = Some((offset + 8, data.len(), actual_crc ^ stored_crc, actual_crc));
         }
         if kind == b"IEND" {
             if tail != IEND {
                 return Vec::new();
             }
-            return bad_idat.map_or_else(Vec::new, |(start, length, syndrome)| {
-                bit_trials(input, start, length, syndrome)
+            return bad_idat.map_or_else(Vec::new, |(start, length, syndrome, actual_crc)| {
+                // Preserve all image payload bytes. validate_exact independently checks the
+                // zlib Adler-32, exact inflated scanline size, every chunk CRC and full decode.
+                let mut trials = if has_reference && length <= MAX_BIT_REPAIR_CHUNK {
+                    bit_trials(input, start, length, syndrome)
+                } else {
+                    Vec::new()
+                };
+                trials.push(replace_field(
+                    start + length,
+                    &actual_crc.to_be_bytes(),
+                    "png_rebuild_idat_checksum",
+                ));
+                trials
             });
         }
         offset += total;

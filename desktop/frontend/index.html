@@ -14,9 +14,17 @@
   <script src="model.js" defer></script>
   <script src="icons.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="progress.js" defer></script>
+  <script src="phone-copies.js" defer></script>
+  <script src="phone-backup-media.js" defer></script>
+  <script src="android-media-history.js" defer></script>
+  <script src="deleted-recovery.js" defer></script>
   <script src="workspace.js" defer></script>
   <script src="portable-files.js" defer></script>
   <script src="toolbox.js" defer></script>
+  <script src="composer-directory.js" defer></script>
+  <script src="composer.js" defer></script>
+  <script src="model-manager.js" defer></script>
 <script src="issue-report.js" defer></script>
 </head>
 <body>
@@ -54,7 +62,7 @@
     </aside>
 
     <main>
-      <div class="workspace-context"><button id="workspace-home" data-jump="toolbox">Workspace</button><span aria-hidden="true">/</span><span id="current-location">Overview</span></div>
+      <div class="workspace-context"><button id="workspace-home" data-jump="toolbox">Workspace</button><span aria-hidden="true">/</span><span id="current-location">Overview</span><button id="composer-open" type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K">AI chat · Command workspace <kbd>⌘ / Ctrl K</kbd></button></div>
       <section id="toolbox" class="view" aria-labelledby="toolbox-title">
         <p id="tool-search-empty" hidden role="status">No tools match your search.</p>
         <header class="toolbox-heading"><div><h1 id="toolbox-title">Recovery toolbox</h1><p>Android, iPhone and iPad</p></div>
@@ -65,6 +73,10 @@
           <button data-action data-jump="scan" id="home-mobile-recovery" data-scan-source="phone" class="primary-workflow"><span data-icon="scan" class="workflow-icon"></span><span><strong>Data recovery</strong><small>Check a phone for recoverable files</small></span></button>
           <button data-action data-jump="capture" class="primary-workflow"><span data-icon="capture" class="workflow-icon"></span><span><strong>Phone backup</strong><small>Save Android files or an iOS backup</small></span></button>
         </div>
+        <section class="workbench-panel home-chat" aria-labelledby="home-chat-heading">
+          <div class="section-top"><h2 id="home-chat-heading">AI chat</h2><button id="home-models" type="button" aria-haspopup="dialog">Manage models</button></div>
+          <form id="home-chat-form"><input id="home-chat-message" type="text" aria-label="Question or workspace command" maxlength="2000" placeholder="Check phone trash, find a file, or change a setting"><button class="primary" type="submit">Open chat</button></form>
+        </section>
         <section class="workbench-panel home-device-panel"><div class="section-top"><h2>My devices</h2><button data-action data-jump="my-devices">Manage connections</button></div><div id="home-phones" class="inventory-strip" aria-live="polite"></div></section>
         <section class="workbench-panel"><h2>Phone tools</h2><div class="operation-grid quick-tool-grid">
           <button data-action data-jump="transfer" class="workflow-link"><span data-icon="transfer" class="workflow-icon"></span><strong>Phone transfer</strong></button>
@@ -77,7 +89,7 @@
 <button data-action data-record-route="android_trashed_media" class="workflow-link "><span data-icon="photos" class="workflow-icon"></span><span><strong>Android trash records</strong><small>Trashed items in a MediaStore export</small></span></button>
 <button data-action data-record-route="android_sms" class="workflow-link "><span data-icon="chat" class="workflow-icon"></span><span><strong>Messages & calls</strong><small>Read supported Android or iOS exports</small></span></button>
 <button data-action data-record-route="whatsapp_database" class="workflow-link "><span data-icon="chat" class="workflow-icon"></span><span><strong>Chat databases</strong><small>WhatsApp, text and Telegram exports</small></span></button>
-<button data-action data-forensic-route="sqlite-analysis" class="workflow-link "><span data-icon="documents" class="workflow-icon"></span><span><strong>SQLite recovery reports</strong><small>Import FQLite CASE output</small></span></button><button data-action data-record-route="pirogue_har" class="workflow-link"><span data-icon="logs" class="workflow-icon"></span><span><strong>Network evidence</strong><small>Review a PiRogue HAR or PCAPNG capture</small></span></button><button data-action data-record-route="af_logical_csv" class="workflow-link"><span data-icon="logs" class="workflow-icon"></span><span><strong>Collector reports</strong><small>AFLogical, OpenMF, androidqf and case manifests</small></span></button><button data-action data-record-route="companion_inspection" class="workflow-link"><span data-icon="phone" class="workflow-icon"></span><span><strong>Companion reports</strong><small>Inspect file hashes and keyword hits</small></span></button></div></section><section class="workbench-panel"><h2>Computer forensics</h2><div class="operation-grid"><button data-action data-forensic-route="evidence-input" class="workflow-link "><span data-icon="security" class="workflow-icon"></span><span><strong>Evidence integrity</strong><small>SHA-256 and image cloning</small></span></button>
+<button data-action data-forensic-route="sqlite-analysis" class="workflow-link "><span data-icon="documents" class="workflow-icon"></span><span><strong>SQLite recovery reports</strong><small>Import FQLite CASE output</small></span></button><button data-action data-record-route="pirogue_har" class="workflow-link"><span data-icon="logs" class="workflow-icon"></span><span><strong>Network evidence</strong><small>Review a PiRogue HAR or PCAPNG capture</small></span></button><button data-action data-record-route="af_logical_csv" class="workflow-link"><span data-icon="logs" class="workflow-icon"></span><span><strong>Collector reports</strong><small>AFLogical, OpenMF, androidqf and case manifests</small></span></button><button data-action data-record-route="companion_inspection" class="workflow-link"><span data-icon="phone" class="workflow-icon"></span><span><strong>Companion reports</strong><small>Inspect file hashes and keyword hits</small></span></button></div></section><section class="workbench-panel"><h2>Computer forensics</h2><div class="operation-grid"><button data-action id="toolbox-deleted-recovery" class="workflow-link"><span data-icon="scan" class="workflow-icon"></span><span><strong>Recover permanently deleted files</strong><small>Low-level recovery from a disk image</small></span></button><button data-action data-forensic-route="evidence-input" class="workflow-link "><span data-icon="security" class="workflow-icon"></span><span><strong>Evidence integrity</strong><small>SHA-256 and image cloning</small></span></button>
 <button data-action data-forensic-route="deleted-analysis" class="workflow-link "><span data-icon="devices" class="workflow-icon"></span><span><strong>Deleted files</strong><small>FAT32, Sleuth Kit and filesystem timelines</small></span></button>
 <button data-action data-forensic-route="signature-analysis" class="workflow-link "><span data-icon="photos" class="workflow-icon"></span><span><strong>Media signatures</strong><small>Inspect and validate byte ranges</small></span></button>
 <button data-action data-forensic-route="carving-analysis" class="workflow-link "><span data-icon="scan" class="workflow-icon"></span><span><strong>Partitions &amp; carving</strong><small>TestDisk, PhotoRec, Bulk Extractor, Foremost and Scalpel</small></span></button>
@@ -108,11 +120,13 @@
             <button type="button" id="portable-import">Copy file to this folder…</button>
             <details><summary>New folder</summary><form id="portable-mkdir"><label>Folder name<input id="portable-folder-name" required maxlength="255" autocomplete="off"></label><button type="submit">Create folder</button></form></details>
           </div>
+          <button type="button" id="portable-recover" hidden>Recover permanently deleted files…</button>
           <p id="portable-status" role="status" aria-live="polite"></p>
           <div id="portable-table" class="table-wrap" hidden><table><thead><tr><th>Name</th><th>Size</th><th>Action</th></tr></thead><tbody id="portable-rows"></tbody></table></div>
         </section>
         <section class="card phone-connect" id="phone-usb-setup">
           <div class="connect-heading"><span data-icon="phone" aria-hidden="true"></span><div><h2>Connect a phone by USB</h2><p>Unlock your phone and plug it into this computer with a USB data cable.</p></div></div>
+          <div class="actions"><button data-action id="offline-deleted-recovery">Recover files from a storage image…</button></div>
           <div class="source-pair connect-platforms">
             <div><h3>Android</h3><p>Unlock your phone and select File transfer to use the USB file browser. To use screen preview or ADB tools, enable USB debugging and approve this computer.</p>
               <p class="muted" id="phone-windows-help" hidden>The portable edition includes ADB in its scrcpy folder. Keep it beside OmniRecovery.exe. Check Device Manager for the manufacturer’s ADB driver if the phone appears only in File Explorer.</p>
@@ -200,7 +214,7 @@
         <div id="live-window-stage"><img id="live-window-image" hidden alt="Live display of the assigned phone"><p id="live-window-status" role="status">Reading screen…</p></div>
       </section>
       <section id="phone-files" class="view" aria-labelledby="phone-live-title" hidden>
-        <header class="section-top"><div><h1 id="phone-live-title">Phone file manager</h1><p id="phone-files-device">Checking the assigned phone…</p></div><div class="actions"><button data-action id="phone-files-details" disabled>Device details</button><button data-action id="phone-files-refresh">Refresh files</button></div></header>
+        <header class="section-top"><div><h1 id="phone-live-title">Phone file manager</h1><p id="phone-files-device">Checking the assigned phone…</p></div><div class="actions"><button data-action id="phone-files-recover">Recover permanently deleted files…</button><button data-action id="phone-files-details" disabled>Device details</button><button data-action id="phone-files-refresh">Refresh files</button></div></header>
         <section class="card phone-browse-results" aria-label="Shared files">
           <div class="file-manager-controls"><div class="file-manager-categories" id="phone-files-categories" role="group" aria-label="File categories"></div><label>Find files<input id="phone-live-query" type="search" maxlength="256" placeholder="Search by name or path"></label></div>
           <label>Phone storage<select id="browse-volume"><option value="internal">Internal shared storage</option></select></label><div class="source-pair"><label id="phone-depth-row">Scan depth<select id="phone-depth"><option value="quick">Light · up to four levels</option><option value="deep">Deep · all readable subfolders</option></select></label>
@@ -263,14 +277,20 @@
           <button data-action id="scan-to-agent">AI investigation</button><div id="scan-phones" hidden><label>Connected phone<select id="scan-phone"></select></label><button data-action id="refresh-scan-phones">Refresh devices</button>
           <div class="actions" id="scan-phone-actions"></div></div></section>
         <div id="image-scan">
+        <section class="card" aria-labelledby="combined-scan-heading">
+          <h2 id="combined-scan-heading">Combined media scan</h2>
+          <p>Find existing media, deleted records and file signatures across a disk image, including reformatted storage. Identical content is saved once.</p>
+          <div class="actions"><button class="primary" data-action id="scan-combined">Start combined media scan…</button><button data-action id="scan-combined-options">Scan options…</button><button data-action id="scan-android-history">Recover Android media history…</button></div>
+        </section>
         <section class="card source-card" aria-label="Disk image source">
-          <div class="section-top"><div><h2>Disk image source</h2><p id="image-name" class="selection">Choose a raw or Android sparse disk image.</p></div><div class="actions"><button data-action id="pick-image">Choose disk image</button><button data-action id="demo-image">Try demo</button></div></div>
+          <div class="section-top"><div><h2>Disk image source</h2><p id="image-name" class="selection">Choose a raw or Android sparse disk image.</p></div><div class="actions"><button data-action id="image-deleted-recovery">Recover permanently deleted files…</button><button data-action id="pick-image">Choose disk image</button><button data-action id="demo-image">Try demo</button></div></div>
           <div class="scan-options">
             <label>Storage type<select id="storage"><option value="auto">Unspecified</option><option value="memory-card">Memory card</option><option value="hdd">Hard disk</option><option value="ssd">SSD / NVMe</option><option value="ufs">UFS</option><option value="emmc">eMMC</option><option value="usb-flash">USB flash</option><option value="optical">Optical</option><option value="camera">Camera storage</option><option value="iot">IoT device storage</option><option value="virtual-disk">Virtual disk</option><option value="other">Other</option></select></label>
-            <label>Media to scan<select id="scan-media"><option value="">All supported media</option><optgroup label="Photos"><option value="jpeg">JPEG photo</option><option value="png">PNG photo</option></optgroup><optgroup label="Video"><option value="mp4">MP4 video</option><option value="mov">MOV video</option></optgroup><optgroup label="Audio"><option value="wav">WAV audio (PCM)</option></optgroup><optgroup label="PhotoRec · raw images"><option value="carve-all">All PhotoRec signatures</option><option value="carve-pdf">PDF documents</option><option value="carve-zip">ZIP and modern Office containers</option><option value="carve-doc">Legacy Office containers</option><option value="carve-gif">GIF images</option><option value="carve-tif">TIFF images</option><option value="carve-psd">Photoshop images</option><option value="carve-mp3">MP3 audio</option><option value="carve-flac">FLAC audio</option><option value="carve-ogg">Ogg audio</option><option value="carve-7z">7-Zip archives</option><option value="carve-rar">RAR archives</option></optgroup></select></label>
+            <label>Media to scan<select id="scan-media"><option value="">All supported media</option><optgroup label="Photos"><option value="jpeg">JPEG photo</option><option value="png">PNG photo</option><option value="bmp">BMP photo</option></optgroup><optgroup label="Video"><option value="mp4">MP4 video</option><option value="mov">MOV video</option></optgroup><optgroup label="Audio"><option value="wav">WAV audio (PCM)</option></optgroup><optgroup label="PhotoRec · raw images"><option value="carve-media">Photos, videos and audio</option><option value="carve-photos">Photos</option><option value="carve-videos">Videos</option><option value="carve-audio">Audio</option><option value="carve-all">All PhotoRec signatures</option><option value="carve-pdf">PDF documents</option><option value="carve-zip">ZIP and modern Office containers</option><option value="carve-doc">Legacy Office containers</option><option value="carve-gif">GIF images</option><option value="carve-tif">TIFF images</option><option value="carve-psd">Photoshop images</option><option value="carve-mp3">MP3 audio</option><option value="carve-flac">FLAC audio</option><option value="carve-ogg">Ogg audio</option><option value="carve-7z">7-Zip archives</option><option value="carve-rar">RAR archives</option></optgroup></select></label>
             <details id="scan-range-settings"><summary>Scan a byte range</summary><div class="range"><label>Offset<input id="offset" inputmode="numeric" placeholder="0"></label><label>Length<input id="length" inputmode="numeric" placeholder="To end of image"></label></div></details>
             <button class="primary" data-action id="start-scan" disabled>Scan disk image</button>
           </div>
+          <button type="button" id="scan-progress-review" hidden>Last job details</button>
           <p id="carve-info" hidden>PhotoRec reads a copy of the entire raw image. Choose a destination for recovered candidates and their manifest.</p><p id="carve-result" role="status" hidden></p>
           <details class="card output-card" id="source-hex-panel"><summary>Inspect source bytes</summary><div class="filters"><label>Logical offset<input id="hex-offset" inputmode="numeric" placeholder="0"></label><label>Bytes<input id="hex-length" inputmode="numeric" placeholder="64"></label><button data-action id="read-hex">Read bytes</button></div><pre id="source-hex" hidden></pre></details>
         </section>
@@ -280,7 +300,7 @@
           <div class="columns">
             <section class="card findings">
               <div class="section-top"><h2>Findings</h2><button data-action id="save-scan-report">Save report</button></div>
-              <div class="filters"><label>Type<select id="type-filter"><option value="">All media</option><option value="jpeg">JPEG</option><option value="png">PNG</option><option value="mp4">MP4</option><option value="mov">MOV</option><option value="wav">WAV</option></select></label><label>Source origin<select id="origin-filter"><option value="">Any origin</option><option value="listed_partition">Listed partition</option><option value="backup_gpt_candidate">Backup GPT candidate</option><option value="image_unassigned">Unassigned image bytes</option></select></label><label>Sort<select id="sort-findings"><option value="offset">Source offset</option><option value="length">Size</option><option value="confidence">Confidence</option></select></label></div>
+              <div class="filters"><label>Type<select id="type-filter"><option value="">All media</option><option value="jpeg">JPEG</option><option value="png">PNG</option><option value="bmp">BMP</option><option value="mp4">MP4</option><option value="mov">MOV</option><option value="wav">WAV</option></select></label><label>Source origin<select id="origin-filter"><option value="">Any origin</option><option value="listed_partition">Listed partition</option><option value="backup_gpt_candidate">Backup GPT candidate</option><option value="image_unassigned">Unassigned image bytes</option></select></label><label>Sort<select id="sort-findings"><option value="offset">Source offset</option><option value="length">Size</option><option value="confidence">Confidence</option></select></label></div>
               <div class="table-wrap"><table><thead><tr><th>Media</th><th>Offset</th><th>Size</th><th>Confidence</th></tr></thead><tbody id="findings"></tbody></table></div>
               <p id="no-findings" class="muted" hidden>No findings match this filter.</p>
             </section>
@@ -330,10 +350,13 @@
             <button data-action id="capture-preferences">Backup preferences</button>
             <button data-action id="refresh-acquisition">Detect devices</button>
             <button class="primary" data-action id="start-acquisition">Choose destination and capture</button>
+            <button data-action id="forensic-phone-clone" hidden>Forensic phone clone</button>
           </div>
           <p class="muted" id="acquisition-status">Install the platform’s helper and approve the connection if prompted.</p>
           </div>
-          <button data-action id="examine-capture" hidden>Examine captured files</button>
+          <section id="phone-clone-receipt" class="card" aria-live="polite" hidden></section>
+          <div class="actions"><button data-action id="examine-capture" hidden>Examine captured files</button>
+          <button data-action id="phone-backup-media">Scan a phone backup for media</button></div><div id="backup-media-progress" class="job-progress" hidden></div><p id="backup-media-status" role="status" hidden></p>
         </section>
         <section class="card output-card capture-panel" id="capture-panel-history" hidden>
           <div class="section-top"><h2>Backup history</h2><button data-action id="choose-history">Choose backup folder</button></div>
@@ -365,7 +388,7 @@
           <button data-action id="auto-repair" disabled>Repair and save copy</button></section>
         <section class="card"><div class="section-top"><div><h2>Find missing files</h2><p class="muted">Scan an image or an authorized Android phone and save recoverable files.</p></div>
           <button data-action id="repair-to-recovery">Automatic recovery</button></div></section>
-        <section class="card output-card" id="repair-output" hidden><div class="section-top"><h2>Assessment</h2><div class="actions"><button data-action id="save-repair-report">Save report</button><button class="primary" data-action id="save-repaired" hidden>Save repaired file</button></div></div><dl id="repair-detail"></dl><div class="picture" id="repair-picture" hidden><img id="repair-image" alt="Verified repaired image"></div></section>
+        <section class="card output-card" id="repair-output" hidden><div class="section-top"><h2>Assessment</h2><div class="actions"><button data-action id="save-repair-report">Save report</button><button type="button" id="repair-progress-review" hidden>Last export details</button><button class="primary" data-action id="save-repaired" hidden>Save repaired file</button></div></div><dl id="repair-detail"></dl><div class="picture" id="repair-picture" hidden><img id="repair-image" alt="Verified repaired image"></div></section>
       </section>
 
       <section id="transfer" class="view" aria-labelledby="transfer-title" hidden>
@@ -458,7 +481,8 @@
             <h3>Files and recovery</h3>
             <div class="actions device-actions">
               <button data-action id="service-browse">Browse shared files</button>
-              <button data-action id="service-trash">Recently deleted</button>
+              <button data-action id="service-trash">Browse phone trash</button>
+              <button data-action id="service-deleted">Recover permanently deleted files…</button>
               <button data-action id="service-agent">Automatic recovery</button>
               <button data-action id="service-terminal">Device terminal</button>
               <button data-action id="service-group-scan">Group scan</button>
@@ -583,7 +607,7 @@
         <header class="section-top"><div><h1 id="forensics-title">Forensic analysis</h1><p>Select an examination tool and its evidence source.</p></div><div class="actions"><button class="jump-button" data-jump="capture">Before &amp; After</button><button class="jump-button" data-jump="logs">Activity logs</button></div></header>
         <section class="workbench-panel analysis-launcher"><h2>Examination tools</h2><div class="analysis-nav"><button data-action data-forensic-route="evidence-input">Evidence integrity</button><button data-action data-forensic-route="deleted-analysis">Deleted files</button><button data-action data-forensic-route="signature-analysis">Media signatures</button><button data-action data-forensic-route="carving-analysis">Partitions & carving</button><button data-action data-forensic-route="keyword-analysis">Keyword search</button><button data-action data-forensic-route="memory-analysis">Memory processes</button><button data-action data-record-route="autopsy_files">Autopsy case files</button><button data-action data-record-route="androidqf_packages">Collector reports</button><button data-action data-record-route="chromium_history">Chromium history</button><button data-action data-record-route="firefox_history">Firefox history</button><button data-action data-forensic-route="artifact-analysis">Mobile artifacts</button><button data-action data-record-route="ios_backup_manifest">iPhone backup index</button><button data-action data-record-route="android_trashed_media">Android trash records</button><button data-action data-record-route="android_sms">Messages & calls</button><button data-action data-record-route="whatsapp_database">Chat databases</button><button data-action data-forensic-route="sqlite-analysis">SQLite recovery reports</button></div><details><summary>Installed helpers</summary><p id="helper-list" class="muted" aria-live="polite">Checking tools…</p><button data-action id="refresh-helper-list">Check again</button></details></section>
         <section id="evidence-input" tabindex="-1" class="card"><div class="section-top"><div><h2>Evidence source</h2><p class="selection" id="evidence-name">Choose an acquired disk image or regular file.</p></div><button class="primary" data-action id="pick-evidence">Choose evidence file</button></div><div class="passwords"><label>Case reference<input id="case-reference" maxlength="128" placeholder="Optional case or item identifier"></label><label>Expected SHA-256 for verification<input id="evidence-sha" maxlength="64" placeholder="Optional trusted digest"></label></div><div class="actions device-actions"><button data-action id="verify-evidence">Verify SHA-256</button><button data-action id="clone-evidence" hidden>Clone acquired image</button></div></section>
-        <section id="signature-analysis" class="card output-card" tabindex="-1"><h2>Scan acquired disk image</h2><div class="scan-options"><label>Media to scan<select id="evidence-media"><option value="">All supported media</option><option value="jpeg">JPEG photo</option><option value="png">PNG photo</option><option value="mp4">MP4 video</option><option value="mov">MOV video</option><option value="wav">WAV audio (PCM)</option></select></label><label>Byte offset<input id="evidence-offset" inputmode="numeric" placeholder="0"></label><label>Byte length<input id="evidence-length" inputmode="numeric" placeholder="To end of image"></label><button data-action class="primary" id="scan-evidence">Run forensic scan</button></div></section>
+        <section id="signature-analysis" class="card output-card" tabindex="-1"><h2>Scan acquired disk image</h2><div class="scan-options"><label>Media to scan<select id="evidence-media"><option value="">All supported media</option><option value="jpeg">JPEG photo</option><option value="png">PNG photo</option><option value="bmp">BMP photo</option><option value="mp4">MP4 video</option><option value="mov">MOV video</option><option value="wav">WAV audio (PCM)</option></select></label><label>Byte offset<input id="evidence-offset" inputmode="numeric" placeholder="0"></label><label>Byte length<input id="evidence-length" inputmode="numeric" placeholder="To end of image"></label><button data-action class="primary" id="scan-evidence">Run forensic scan</button></div></section>
         <section class="card output-card" id="evidence-output" hidden><div class="section-top"><h2 id="evidence-report-title">Evidence report</h2><button data-action id="save-evidence-report">Export JSON report</button></div><dl id="evidence-detail"></dl><p class="muted">This standalone report is unsigned.</p></section>
         <section class="card output-card"><div class="section-top"><div><h2>Review phone exports</h2><p>Find exported SMS, calls, contacts, mail, WhatsApp, Messenger, and device information by filename.</p></div><div class="actions"><button class="jump-button" data-jump="scan" data-scan-source="android_export">Android export</button><button class="jump-button" data-jump="scan" data-scan-source="ios_export">iOS export</button></div></div></section>
         <section id="keyword-analysis" class="card output-card" tabindex="-1">
@@ -707,13 +731,21 @@
 
       <section id="automation" class="view" aria-labelledby="automation-title" hidden>
         <header><h1 id="automation-title">AI investigation</h1><p>Plan an examination, run its checks, and save the findings in a local report.</p></header>
-        <section class="card"><h2>Automatic investigation</h2>
+        <section class="card"><h2>Investigation workflow</h2>
           <label>Evidence source<select id="agent-target"></select></label><div class="actions"><button data-action id="agent-pick">Choose disk image</button><button data-action id="agent-refresh">Refresh phones</button></div>
-          <label>Planner<select id="agent-provider"><option value="standard">Built-in investigation plan</option><option value="ollama">Local Ollama</option><option value="compatible">Local or external chat completions endpoint</option></select></label>
+          <label>Execution mode<select id="agent-mode"><option value="auto">Automatic · run all checks</option><option value="review">Semi-automatic · review the plan</option><option value="manual">Manual · select checks</option></select></label>
+          <label id="agent-provider-row">Planner<select id="agent-provider"><option value="standard">AI off · built-in plan</option><option value="ollama">Local Ollama</option><option value="compatible">Local or external chat completions endpoint</option></select></label>
           <label id="agent-model-row" hidden>Model ID<input id="agent-model" maxlength="160"></label>
+          <div id="agent-installed" hidden><button type="button" data-action id="agent-list-models">Find installed models</button><button type="button" id="agent-model-manager">Manage models…</button><datalist id="local-models"></datalist><p id="agent-list-status" role="status"></p><details><summary>Choose a model for this computer</summary><button type="button" data-action id="agent-model-fit">Check system memory</button><p id="agent-fit-status">The smallest profile is Qwen2.5 0.5B, a 398 MB download.</p><p>Open Manage models to download a suggested model or select an installed one.</p><code id="agent-pull-command">ollama pull qwen2.5:0.5b</code></details></div>
           <div class="source-pair" id="agent-connection" hidden><label>Chat completions URL<input id="agent-url" placeholder="http://127.0.0.1:1234/v1/chat/completions"></label><label>API token (optional)<input type="password" autocomplete="off" id="agent-token"></label></div>
-          <p id="agent-method"></p><p id="agent-model-note" hidden>The planner receives the available check names. The desktop runs the plan and keeps the evidence and report locally.</p>
-          <label class="agent-recover"><input type="checkbox" id="agent-save"> Also save verified copies of validated image media or accessible phone trash candidates</label>
+          <p id="agent-method"></p><p id="agent-model-note" hidden>The planner orders the available checks. After a local Ollama investigation, the model uses result counts to coordinate approved tools or suggest follow-up checks. The desktop saves the evidence report and model review separately.</p>
+          <div id="agent-plan-panel" hidden><button type="button" data-action id="agent-preview">Review checks</button><p id="agent-plan-note" role="status"></p><fieldset id="agent-approved" hidden><legend>Checks to run</legend></fieldset></div>
+          <label class="agent-recover"><input type="checkbox" id="agent-save"> Save copies of deleted-record and validated image media, or accessible phone trash candidates</label>
+          <fieldset id="agent-workers" hidden><legend>Allow tools for this run</legend>
+            <label><input type="checkbox" id="agent-verify" disabled> Verify recovered copies against their recorded hashes</label>
+            <label><input type="checkbox" id="agent-reference"> Look up a public recovery manual online</label>
+            <p class="muted">The lookup sends a request for the manual. Case details stay on this computer.</p>
+          </fieldset>
           <div class="actions"><button class="primary" data-action id="agent-run">Choose output and investigate</button></div><p id="agent-result" role="status"></p>
         </section>
         <section class="card">
@@ -749,9 +781,13 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
           <p role="status" aria-live="polite"></p>
         </form>
         <div class="service-workspace">
+          <section class="card service-target-panel"><h2>Local AI models</h2>
+            <p id="settings-model-label">AI off · Built-in recovery tools</p>
+            <button id="settings-model-manager" type="button">Manage models…</button>
+          </section>
           <section class="card service-target-panel">
             <h2>Workspace</h2>
-            <label class="setting-check"><input id="settings-windows" type="checkbox">Open ‘More tools’ shortcuts in separate windows</label>
+            <label class="setting-check"><input id="settings-windows" type="checkbox">Allow one detached toolbox window before selecting a phone</label>
             <label class="setting-check"><input id="settings-sidebar" type="checkbox">Use compact navigation</label>
             <label class="setting-check"><input id="settings-refresh" type="checkbox">Refresh connected USB phones automatically</label>
             <label>USB refresh interval<select id="settings-interval"><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="20">20 seconds</option></select></label>
@@ -764,6 +800,125 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
           </section>
         </div>
       </section>
+
+        <dialog class="connection-dialog recovery-dialog" id="media-progress-dialog" aria-labelledby="media-progress-title">
+          <div class="section-top"><h2 id="media-progress-title">Media scan</h2><button type="button" id="media-progress-close">Hide</button></div><div class="job-progress" id="media-progress-widget"></div>
+        </dialog>
+
+        <dialog class="connection-dialog recovery-dialog" id="model-manager" aria-labelledby="model-manager-title">
+          <div class="section-top"><h2 id="model-manager-title">Local AI models</h2><button type="button" id="model-manager-close">Close</button></div>
+          <div class="section-top"><span id="model-manager-provider" role="status"></span><button type="button" id="model-manager-refresh">Refresh</button></div>
+          <label>Default assistant<select id="model-manager-default"><option value="">AI off · Built-in recovery tools</option></select></label>
+          <p>Applies to the command workspace and AI investigation. Built-in recovery works with AI off.</p>
+          <h3>Installed on this computer</h3><div id="model-manager-list"></div>
+          <h3>Download a model</h3><p id="model-manager-fit"></p>
+          <form id="model-manager-form"><label>Ollama library model<input type="text" id="model-manager-name" maxlength="160" spellcheck="false" list="model-manager-library" placeholder="qwen2.5:1.5b" required></label>
+            <datalist id="model-manager-library"><option value="qwen2.5:0.5b"></option><option value="qwen2.5:1.5b"></option><option value="qwen2.5:3b"></option></datalist>
+            <div class="actions"><button type="submit" id="model-manager-download">Download model</button><button type="button" id="model-manager-cancel" hidden>Cancel download</button></div>
+          </form>
+          <progress id="model-manager-progress" hidden aria-label="Current model download layer"></progress>
+          <p id="model-manager-status" role="status" aria-live="polite"></p>
+        </dialog>
+
+        <dialog class="connection-dialog recovery-dialog" id="composer-dialog" aria-labelledby="composer-title">
+          <div class="section-top"><h2 id="composer-title">AI chat · Command workspace</h2><button id="composer-close" type="button">Close</button></div>
+          <form id="composer-form"><label>Question or command<textarea id="composer-message" maxlength="2000" rows="2" placeholder="Find copies of IMG_0421.jpg on my phone, or check phone trash"></textarea></label>
+            <div id="composer-suggestions" class="actions" aria-label="Matching commands"></div>
+            <details id="composer-directory"><summary>Browse commands and settings</summary>
+              <p>Use /run before a command with any assistant. “Show” opens a control for review.</p>
+              <div class="source-pair"><label>Search commands<input id="composer-directory-search" type="search" placeholder="Gallery cache, mirror quality, verify…"></label>
+                <label>Workspace or task<select id="composer-directory-group"><option value="">All commands</option></select></label></div>
+              <p id="composer-directory-count" role="status"></p><div id="composer-directory-list" aria-label="Available commands"></div>
+              <button id="composer-directory-more" type="button" hidden>Show more commands</button>
+            </details>
+            <button type="button" id="composer-model-manager">Manage local models…</button>
+            <label>Assistant<select id="composer-provider"><option value="commands">Built-in commands</option><option value="local">Local Ollama model</option></select></label>
+            <div id="composer-local" hidden><label>Installed model ID<input id="composer-model" maxlength="160" placeholder="Enter a model installed in Ollama" list="local-models"></label>
+              <div class="actions"><button type="button" id="composer-pick">Attach photo…</button><label class="setting-check"><input type="checkbox" id="composer-image" disabled> Include photo in this message</label></div><span id="composer-image-name" class="muted"></span>
+            </div>
+            <div class="actions"><button type="submit" class="primary" id="composer-send">Review command</button></div>
+          </form>
+          <details id="composer-history" hidden><summary>Conversation</summary><ol></ol><button type="button" id="composer-clear">Clear conversation</button></details>
+          <section id="composer-live" class="card" hidden aria-labelledby="composer-live-heading">
+            <strong id="composer-live-heading"></strong><p id="composer-live-summary" aria-live="polite"></p>
+            <button id="composer-live-open" type="button">Open results</button>
+          </section>
+          <p id="composer-response" role="status" aria-live="polite"></p>
+          <div id="composer-plan" hidden><strong>Proposed actions</strong><ol></ol><button id="composer-apply" type="button" class="primary">Apply plan</button></div>
+        </dialog>
+
+        <dialog class="connection-dialog recovery-dialog" id="phone-copies" aria-labelledby="phone-copies-title">
+          <h2 id="phone-copies-title">Find surviving media copies</h2>
+          <p id="phone-copies-device" class="muted"></p>
+          <form id="phone-copies-form">
+            <fieldset id="phone-copies-options"><legend>Search the phone</legend>
+              <label>Filename, if known<input id="phone-copies-name" type="text" placeholder="IMG_2048.jpg"></label>
+              <p class="muted">Leave the name empty to check shared app media, downloads, trash and previews.</p>
+              <label>Storage<select id="phone-copies-volume"><option value="internal">Internal shared storage</option></select></label>
+              <label>Limit to a folder (optional)<input id="phone-copies-folder" type="text" placeholder="DCIM/Camera or Android/media"></label>
+              <details><summary>Match a known original by SHA-256</summary>
+                <p class="muted">Use the original hash and byte count from an earlier inventory to find a copy even after it was renamed.</p>
+                <label>SHA-256<input id="phone-copies-sha" type="text" maxlength="64" spellcheck="false"></label>
+                <label>Original size in bytes<input id="phone-copies-bytes" type="number" min="1" step="1"></label>
+              </details>
+            </fieldset>
+            <button type="submit" id="phone-copies-run" class="primary">Search this phone</button>
+          </form>
+          <progress id="phone-copies-progress" aria-label="Searching phone storage" hidden></progress>
+          <p id="phone-copies-status" role="status"></p><p class="muted" id="phone-copies-coverage"></p>
+          <div id="phone-copies-results" class="table-wrap" hidden><table><thead><tr><th>Phone file</th><th>Evidence</th><th>Export</th></tr></thead><tbody></tbody></table></div>
+          <div class="actions"><button type="button" id="phone-copies-close">Close</button></div>
+        </dialog>
+        <dialog class="connection-dialog recovery-dialog" id="android-history-dialog" aria-labelledby="android-history-title">
+          <div class="section-top"><h2 id="android-history-title">Recover Android media history</h2><button type="button" id="android-history-close">Close</button></div>
+          <p id="android-history-source"></p>
+          <fieldset id="gallery-live" hidden><legend>Gallery cache on this phone</legend>
+            <p>Recover previews from a Gallery2 cache the phone exposes in shared storage. Select a cache region and a destination on this computer.</p>
+            <label>Shared cache region<input id="gallery-region" list="gallery-paths" placeholder="Android/data/package/cache/imgcache.0" autocomplete="off" spellcheck="false" maxlength="1024"></label>
+            <datalist id="gallery-paths"></datalist>
+            <button id="gallery-start" type="button">Read cache from phone…</button>
+          </fieldset>
+          <h3>MediaStore records</h3>
+          <p>Choose a copied MediaStore database, its matching write-ahead log (the file ending in <code>-wal</code>), then an output folder. The report compares database records across saved transactions. To look for the original media, scan a storage image or an earlier backup.</p>
+          <button type="button" class="primary" id="android-history-start">Choose database and WAL…</button>
+          <h3>Cached thumbnail images</h3>
+          <p>Extract encoded previews from a copied Android <code>.thumbdata3-*</code> file. On macOS, press Command–Shift–Period in the file chooser to show hidden files.</p>
+          <button type="button" id="android-thumb-start">Extract thumbnail previews…</button>
+          <div class="job-progress" id="android-history-progress" hidden></div>
+          <p id="android-history-status" role="status" aria-live="polite"></p>
+          <dl id="android-history-receipt" hidden></dl>
+          <ul id="android-history-warnings" aria-label="Coverage warnings" hidden></ul>
+          <details id="android-history-rows" hidden><summary>Historical media records</summary><p></p><div class="table-wrap"><table><thead><tr><th>Media record</th><th>Recorded location</th><th>Last seen at commit</th></tr></thead><tbody></tbody></table></div></details>
+        </dialog>
+
+        <dialog class="connection-dialog recovery-dialog" id="deleted-recovery" aria-labelledby="deleted-recovery-title">
+          <div class="section-top"><h2 id="deleted-recovery-title">Recover permanently deleted files</h2><button type="button" id="deleted-close">Close</button></div>
+          <p id="deleted-context"></p>
+          <form id="deleted-form">
+            <fieldset id="deleted-options"><legend>Source and search</legend>
+              <div class="section-top"><p id="deleted-source-name" class="selection"></p><button type="button" id="deleted-pick">Choose image…</button></div>
+              <label>Custom image path<input id="deleted-path" type="text" autocomplete="off" spellcheck="false" placeholder="Absolute path to a raw .img or .dd file"></label>
+              <div class="source-pair">
+                <label>Method<select id="deleted-method"><option value="combined">Combined media scan</option><option value="filesystem">Deleted filesystem entries</option><option value="carve">Whole-image signature carving</option></select></label>
+                <label>File types<select id="deleted-scope"><option value="media">Photos, videos and audio</option><option value="photos">Photos</option><option value="videos">Videos</option><option value="audio">Audio</option><option value="all">All supported files</option></select></label>
+              </div>
+              <p id="deleted-method-help" class="muted"></p>
+              <label id="deleted-hidden-option" class="setting-check"><input type="checkbox" id="deleted-hidden"> Include accessible hidden files from the image</label>
+              <p id="deleted-hidden-help" class="muted" hidden>Also copy existing files with the FAT hidden attribute or a dot-prefixed path. Eligible deleted entries are always checked.</p>
+              <details id="deleted-advanced"><summary>Partition options</summary>
+                <div class="source-pair"><label>Filesystem start sector<input id="deleted-offset" type="text" inputmode="numeric" placeholder="Detect automatically"></label><label>Sector size<select id="deleted-sector"><option value="512">512 bytes</option><option value="4096">4096 bytes</option></select></label></div>
+              </details>
+            </fieldset>
+            <p class="muted">Choose a destination on a separate drive when prompted. Recovered copies and the report are saved there.</p>
+            <button class="primary" type="submit" id="deleted-run">Choose image and recover…</button>
+          </form>
+          <div id="deleted-progress-widget" class="job-progress" hidden></div>
+          <p id="deleted-status" role="status" aria-live="polite"></p>
+          <dl id="deleted-results" hidden></dl>
+          <section id="combined-outcome" hidden aria-label="Combined scan coverage"><h3>Scan stages</h3><ul></ul></section>
+          <details id="deleted-items" hidden><summary>File results</summary><p></p><div class="table-wrap"><table><thead><tr><th>Source path</th><th>Evidence</th><th>Output / status</th><th>Size</th></tr></thead><tbody></tbody></table></div></details>
+          <details id="deleted-volumes" hidden><summary>Partition results</summary><ul></ul></details>
+        </dialog>
 
         <dialog class="connection-dialog recovery-dialog" id="terminal-dialog" aria-labelledby="terminal-heading">
           <h2 id="terminal-heading">Device terminal</h2><p id="terminal-device"></p>

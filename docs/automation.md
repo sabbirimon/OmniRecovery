@@ -1,8 +1,42 @@
 # Agent and automation interface
 
-The preview CLI supports bounded stdio image scanning and advisory model requests. Desktop **Automation → Local AI guidance** can ask an installed local Ollama model about aggregate scan metrics or connection status codes. The model has no tools. These entry points do not implement the proposed case service, delegated job protocol, or MCP integration described below.
+## Desktop recovery assistant
 
-Desktop model inputs exclude source paths, device identifiers, keys, chat text, and evidence bytes. Connection guidance contains host, status codes and device counts. Scan guidance contains format metadata and aggregate counts. A local-only installed model must be selected; cloud-tagged/remote Ollama models are rejected. The current process checks are not an operating-system egress sandbox. The full planner/executor/verifier remains planned.
+Open **AI investigation**, choose an acquired image or an authorized Android phone, then choose how to run the examination.
+
+| Execution mode | What happens |
+| --- | --- |
+| Automatic | Runs every supported check for the selected source. An optional planner can order checks. If local planning fails, the built-in order runs and the report records the fallback. |
+| Semi-automatic | Select **Preview proposed plan**, review the ordered checks, deselect any you want to skip, then choose **Run selected checks**. The desktop validates this selection again before execution. |
+| Manual | Select **List available checks**, select individual checks, then run them. This mode uses the built-in checklist without a model. |
+
+**AI off** is the default. Open **Toolbox → Manage models** to see which models are installed, their disk sizes and a recommendation based on host RAM. Start Ollama on the computer, enter a model tag and choose **Download model**. The dashboard shows progress for the current layer and lets you cancel. Select an installed model as the default for the command workspace, AI investigation and local result guidance. Switch back to **AI off** at any time. Removing a model requires confirmation and affects other programs that use the same Ollama installation. Inference speed and memory use depend on the hardware and context length.
+
+In **Automatic → Local Ollama**, choose the source, then enable **Save copies** to recover files. Under **Allow tools for this run**, the verification worker can reread recovered files and check them against their recorded hashes. The reference worker can fetch the public PhotoRec or Android manual over HTTPS. Its result identifies a live excerpt or a saved offline note. Selecting an output folder starts the approved run. Both worker permissions reset for the next run. The local model receives counts and worker IDs. The app saves worker outcomes alongside the evidence in `local-model-review.json`.
+
+| Host RAM | Suggested model | Approximate download |
+| --- | --- | --- |
+| Under 12 GiB or unknown | `qwen2.5:0.5b` | 398 MB |
+| 12–23 GiB | `qwen2.5:1.5b` | 986 MB |
+| 24 GiB or more | `qwen2.5:3b` | 1.9 GB |
+
+For example, `ollama pull qwen2.5:0.5b` installs the smallest profile. These are optional downloads. You can choose another installed local model. [0.5B](https://ollama.com/library/qwen2.5:0.5b) · [1.5B](https://ollama.com/library/qwen2.5:1.5b) · [3B](https://ollama.com/library/qwen2.5:3b)
+
+The local planner receives source-specific check names. The scanner executes the validated plan. A second local inference coordinates the approved workers or, when no worker applies, ranks up to two follow-up suggestions. It receives aggregate counters for matches, incomplete or unavailable checks, and verified copies. The executor writes `investigation.json`; the model’s recommendations and status are stored in `local-model-review.json`. An unavailable reviewer does not discard the examination. [Ollama structured output](https://docs.ollama.com/capabilities/structured-outputs)
+
+For another provider, select **Local or external chat completions endpoint** and enter a model ID and chat-completions URL. A loopback HTTP endpoint supports local compatible servers. An explicitly selected HTTPS endpoint receives the available check names and its optional API token when you request a model plan. Evidence and completed-job counts stay local. The separate **Explain an existing result** action uses Ollama with aggregate scan metrics or connection status codes.
+
+The scan-only image investigation checks validated signatures and deleted FAT32 entries at offset zero. When saving copies, the image plan can extract media identified by deleted filesystem records across detected partitions and check media signatures. The filesystem step reports unreadable volumes, skipped records and candidate hashes. Reused clusters may hold different content. For a custom sector offset, sector size, or extraction of other file types, use low-level recovery. Android phone checks inspect accessible shared files, including trash. Earlier backups and storage images are alternative sources when a file has been permanently deleted from a phone.
+
+## Type a workspace command
+
+Choose **Toolbox → AI chat** or press **⌘K** on Mac or **Ctrl+K** on Windows and Linux. Type `recover deleted audio from "/path/to/card.dd"` to open recovery with the audio filter and that image selected. Other examples include `browse phone photos`, `open settings` and `Set USB refresh interval to 10 seconds`. **Browse commands and settings** lets you filter by workspace, find a control or choose a valid preference value. Review the proposed actions and choose **Apply plan**. Exports use the destination picker and operation-specific confirmations in the workspace.
+
+The command parser works offline with AI off. For local model questions, select an installed Ollama model. A vision-capable model can receive a reduced, re-encoded preview of a JPEG or PNG you explicitly attach. The public-reference commands retrieve selected recovery documentation without transmitting case material.
+
+## Proposed case-service integrations
+
+The following concepts describe the design for a future case service.
 
 | Mode | Input | Execution |
 | --- | --- | --- |

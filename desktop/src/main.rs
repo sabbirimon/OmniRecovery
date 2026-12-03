@@ -5,6 +5,9 @@ mod destination;
 mod devices;
 mod investigation;
 mod issue_report;
+mod model_manager;
+mod model_profile;
+mod phone_copies;
 mod portable_files;
 mod portable_parser;
 mod records;
@@ -20,7 +23,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use omnirecovery::{Catalogue, MediaType, RepairReport, ScanOptions, ScanReport, StorageProfile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use zeroize::Zeroizing;
 
@@ -30,6 +33,8 @@ type Shared = Arc<Mutex<Workspace>>;
 #[serde(rename_all = "snake_case")]
 enum Source {
     Image,
+    DeletedImage,
+    ComposerImage,
     Damaged,
     BeforeImage,
     AfterImage,
@@ -247,6 +252,57 @@ async fn pick_source(
 }
 
 #[tauri::command]
+async fn composer_assist(
+    state: State<'_, Shared>,
+    message: String,
+    model: String,
+    image: bool,
+    observation: Option<omnirecovery::composer::PhoneObservation>,
+) -> Result<Value, String> {
+    let path = if image {
+        Some(selected(&state, Source::ComposerImage)?)
+    } else {
+        None
+    };
+    work(move || {
+        let picture = path
+            .map(|p| omnirecovery::composer::thumbnail(&p).map(|bytes| STANDARD.encode(bytes)))
+            .transpose()
+            .map_err(error)?;
+        omnirecovery::composer::assist_with_phone(&message, &model, picture, observation)
+            .map_err(error)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn composer_phone_trash(
+    startup: State<'_, tool_window::Startup>,
+    transport: omnirecovery::Transport,
+    id: String,
+) -> Result<omnirecovery::composer::PhoneObservation, String> {
+    startup.check_phone(transport, &id)?;
+    work(move || {
+        let listing =
+            omnirecovery::browse_android_files(transport, &id, omnirecovery::PhoneCategory::Trash)
+                .map_err(error)?;
+        let coverage = listing.media_store;
+        Ok(omnirecovery::composer::PhoneObservation::SharedTrash {
+            listed_items: listing.entries.len(),
+            catalogue_queried: coverage.as_ref().is_some_and(|c| c.queried),
+            catalogue_rows_without_file: coverage.map_or(0, |c| c.without_readable_path),
+            partial: listing.partial,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn composer_reference(topic: String) -> Result<Value, String> {
+    work(move || omnirecovery::composer::reference(&topic).map_err(error)).await
+}
+
+#[tauri::command]
 async fn demo_image(state: State<'_, Shared>) -> Result<Selection, String> {
     let state = state.inner().clone();
     work(move || {
@@ -268,6 +324,228 @@ async fn demo_image(state: State<'_, Shared>) -> Result<Selection, String> {
     .await
 }
 
+/// Progress is advisory. A closed webview must not interrupt a verified output.
+struct JobProgress<'a> {
+    app: &'a AppHandle,
+    event: &'static str,
+    job: Option<&'a str>,
+}
+impl JobProgress<'_> {
+    fn notify(&self, phase: &str, message: &str, completed: u64, total: Option<u64>, unit: &str) {
+        if let Some(id) = self.job.filter(|id| !id.is_empty() && id.len() <= 100) {
+            let _ = self.app.emit_to("main", self.event, serde_json::json!({
+                "jobId":id, "phase":phase, "message":message, "completed":completed, "total":total, "unit":unit
+            }));
+        }
+    }
+}
+#[tauri::command]
+async fn recover_android_media_history(
+    app: AppHandle,
+    job_id: Option<String>,
+) -> Result<Option<Value>, String> {
+    work(move || {
+        let picker = app
+            .dialog()
+            .file()
+            .set_title("Choose the copied Android MediaStore SQLite database");
+        let Some(db) = picked(picker.blocking_pick_file())? else {
+            return Ok(None);
+        };
+        let mut picker = app
+            .dialog()
+            .file()
+            .set_title("Choose the matching copied SQLite WAL (database-name-wal)");
+        if let Some(folder) = db.parent() {
+            picker = picker.set_directory(folder);
+        }
+        let Some(wal) = picked(picker.blocking_pick_file())? else {
+            return Ok(None);
+        };
+        let Some(dest) = picked(
+            app.dialog()
+                .file()
+                .set_title("Choose where to save the Android media history report")
+                .blocking_pick_folder(),
+        )?
+        else {
+            return Ok(None);
+        };
+        let progress = JobProgress {
+            app: &app,
+            event: "android-media-history-progress",
+            job: job_id.as_deref(),
+        };
+        workflows::tracked(&app, "recover_android_media_history", || {
+            omnirecovery::android_media_history::recover_android_media_history(
+                &db,
+                &wal,
+                &dest,
+                |phase, done, total| {
+                    let (message, unit) = match phase {
+                        "reading" => ("Reading copied sources", "bytes"),
+                        "validating_wal" => ("Validating WAL frames", "bytes"),
+                        "snapshots" => ("Comparing committed database snapshots", "commits"),
+                        "publishing" => ("Writing media history reports", "files"),
+                        _ => (phase, ""),
+                    };
+                    progress.notify(phase, message, done, total, unit);
+                },
+            )
+            .map_err(error)
+        })
+        .map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recover_live_gallery_cache(
+    app: AppHandle,
+    startup: State<'_, tool_window::Startup>,
+    transport: omnirecovery::Transport,
+    id: String,
+    region_path: String,
+    job_id: Option<String>,
+) -> Result<Option<Value>, String> {
+    startup.check_phone(transport, &id)?;
+    if !matches!(
+        transport,
+        omnirecovery::Transport::Android | omnirecovery::Transport::AndroidWireless
+    ) {
+        return Err("Select a connected Android phone.".into());
+    }
+    work(move || {
+        let Some(dest) = picked(
+            app.dialog()
+                .file()
+                .set_title("Save verified Gallery cache evidence and previews")
+                .blocking_pick_folder(),
+        )?
+        else {
+            return Ok(None);
+        };
+        let progress = JobProgress {
+            app: &app,
+            event: "live-gallery-cache-progress",
+            job: job_id.as_deref(),
+        };
+        workflows::tracked(&app, "recover_live_gallery_cache", || {
+            omnirecovery::recover_live_gallery_cache(
+                transport,
+                &id,
+                &region_path,
+                &dest,
+                |phase, done, total| {
+                    let (message, unit) = match phase {
+                        "verifying" => ("Verifying the selected phone and cache", ""),
+                        "region" => ("Copying the selected cache region", "bytes"),
+                        "index" => ("Checking the matching cache index", "bytes"),
+                        "extracting" => ("Extracting verified cached previews", ""),
+                        "completed" => ("Cache acquisition complete", ""),
+                        _ => (phase, ""),
+                    };
+                    progress.notify(phase, message, done, total, unit);
+                },
+            )
+            .map_err(error)
+        })
+        .map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recover_android_thumbnail_cache(
+    app: AppHandle,
+    job_id: Option<String>,
+) -> Result<Option<Value>, String> {
+    work(move || {
+        let Some(cache) = picked(
+            app.dialog()
+                .file()
+                .set_title("Choose a copied Android .thumbdata3 cache file")
+                .blocking_pick_file(),
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(dest) = picked(
+            app.dialog()
+                .file()
+                .set_title("Choose where to save recovered thumbnail previews")
+                .blocking_pick_folder(),
+        )?
+        else {
+            return Ok(None);
+        };
+        let progress = JobProgress {
+            app: &app,
+            event: "android-thumbnail-progress",
+            job: job_id.as_deref(),
+        };
+        workflows::tracked(&app, "recover_android_thumbnail_cache", || {
+            omnirecovery::thumbdata::recover_thumbdata_v3(&cache, &dest, |phase, done, total| {
+                if phase == "reading" {
+                    progress.notify(
+                        phase,
+                        "Reading cached thumbnail slots",
+                        done,
+                        total,
+                        "bytes",
+                    );
+                } else {
+                    progress.notify(phase, "Publishing verified previews", done, total, "files");
+                }
+            })
+            .map_err(error)
+        })
+        .map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn scan_phone_backup_media(
+    app: AppHandle,
+    job_id: Option<String>,
+) -> Result<Option<Value>, String> {
+    work(move || {
+        let progress = JobProgress {
+            app: &app,
+            event: "phone-backup-media-progress",
+            job: job_id.as_deref(),
+        };
+        let Some(source) = picked(
+            app.dialog()
+                .file()
+                .set_title("Choose a phone capture, iPhone backup or Android Recovery case folder")
+                .blocking_pick_folder(),
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(output) = picked(
+            app.dialog()
+                .file()
+                .set_title("Save recovered media outside the source backup")
+                .blocking_pick_folder(),
+        )?
+        else {
+            return Ok(None);
+        };
+        workflows::tracked(&app, "recover_phone_backup_media", || {
+            omnirecovery::phone_media::recover_backup_media(
+                &source,
+                &output,
+                |phase, done, total| progress.notify(phase, phase, done, total, "files"),
+            )
+            .map_err(error)
+        })
+        .map(Some)
+    })
+    .await
+}
 #[tauri::command]
 async fn scan_image(
     app: AppHandle,
@@ -276,12 +554,18 @@ async fn scan_image(
     offset: u64,
     length: Option<u64>,
     media: Option<MediaType>,
+    job_id: Option<String>,
 ) -> Result<Value, String> {
     let source = selected(&state, Source::Image)?;
     let state = state.inner().clone();
     work(move || {
         workflows::tracked(&app, "image_scan", || {
-            let report = omnirecovery::scan_selected_media(
+            let progress = JobProgress {
+                app: &app,
+                event: "media-scan-progress",
+                job: job_id.as_deref(),
+            };
+            let report = omnirecovery::scan_selected_media_with_progress(
                 &source,
                 ScanOptions {
                     storage,
@@ -289,6 +573,16 @@ async fn scan_image(
                     length,
                 },
                 media,
+                |phase, completed, total, findings| {
+                    let message = match phase {
+                        "hash_source" => "Reading and hashing the source image".to_owned(),
+                        "verify" => format!(
+                            "Verifying the source after scanning · {findings} validated findings"
+                        ),
+                        _ => format!("Checking media signatures · {findings} validated findings"),
+                    };
+                    progress.notify(phase, &message, completed, total, "bytes");
+                },
             )
             .map_err(error)?;
             let json = serde_json::to_value(&report).map_err(error)?;
@@ -678,11 +972,7 @@ impl Media {
 
     fn extension(&self) -> &'static str {
         match self.media_type() {
-            Some(MediaType::Jpeg) => "jpg",
-            Some(MediaType::Png) => "png",
-            Some(MediaType::Mp4) => "mp4",
-            Some(MediaType::Mov) => "mov",
-            Some(MediaType::Wav) => "wav",
+            Some(kind) => kind.extension(),
             None => match self {
                 Self::Repair(job) => job.report.document_type.expect("verified document format"),
                 Self::Scan(_, _) => unreachable!(),
@@ -731,11 +1021,7 @@ async fn preview_media(
     let media = Media::select(&state, repair, index)?;
     work(move || {
         let bytes = media.read()?;
-        let mime = match media.media_type() {
-            Some(MediaType::Jpeg) => Some("image/jpeg"),
-            Some(MediaType::Png) => Some("image/png"),
-            _ => None,
-        };
+        let mime = media.media_type().and_then(MediaType::photo_mime);
         Ok(MediaPreview {
             url: mime.map(|mime| format!("data:{mime};base64,{}", STANDARD.encode(&bytes))),
             hex: hex_rows(0, &bytes[..bytes.len().min(256)]),
@@ -792,10 +1078,23 @@ async fn save_media(
     state: State<'_, Shared>,
     repair: bool,
     index: usize,
+    job_id: Option<String>,
 ) -> Result<Option<String>, String> {
     let media = Media::select(&state, repair, index)?;
     work(move || {
+        let progress = JobProgress {
+            app: &app,
+            event: "media-recovery-progress",
+            job: job_id.as_deref(),
+        };
         let extension = media.extension();
+        progress.notify(
+            "destination",
+            "Choose where to save the verified copy",
+            0,
+            None,
+            "files",
+        );
         let path = app
             .dialog()
             .file()
@@ -813,6 +1112,24 @@ async fn save_media(
         let Some(path) = picked(path)? else {
             return Ok(None);
         };
+        progress.notify(
+            "verify",
+            "Re-reading the source and verifying the selected file",
+            0,
+            None,
+            "files",
+        );
+        let read = || {
+            let bytes = media.read()?;
+            progress.notify(
+                "write",
+                "Writing the copy and checking its saved contents",
+                0,
+                None,
+                "bytes",
+            );
+            Ok(bytes)
+        };
         match &media {
             Media::Repair(job) => {
                 let digest = &job
@@ -821,10 +1138,11 @@ async fn save_media(
                     .as_ref()
                     .ok_or("Repair digest unavailable.")?
                     .sha256;
-                omnirecovery::write_verified_new(&path, &media.read()?, digest).map_err(error)?;
+                omnirecovery::write_verified_new(&path, &read()?, digest).map_err(error)?;
             }
-            Media::Scan(_, _) => destination::save_media(media.source(), &path, || media.read())?,
+            Media::Scan(_, _) => destination::save_media(media.source(), &path, read)?,
         }
+        progress.notify("saved", "Verified the saved copy", 1, Some(1), "files");
         Ok(Some(label(&path)))
     })
     .await
@@ -879,6 +1197,8 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(startup.clone())
+        .manage(phone_copies::SearchState::default())
+        .manage(model_manager::ModelJobs::default())
         .manage(workflows::MirrorSession::default())
         .setup(move |app| {
             issue_report::install(app);
@@ -892,7 +1212,16 @@ fn main() {
             tool_window::tool_startup,
             tool_window::open_tool_window,
             tool_window::open_phone_window,
+            composer_assist,
+            composer_phone_trash,
+            composer_reference,
             pick_source,
+            workflows::select_deleted_image,
+            workflows::run_deleted_recovery,
+            scan_phone_backup_media,
+            recover_android_media_history,
+            recover_android_thumbnail_cache,
+            recover_live_gallery_cache,
             demo_image,
             scan_image,
             repair_file,
@@ -900,6 +1229,8 @@ fn main() {
             create_transfer,
             pick_transfer_files,
             phone_volumes,
+            phone_copies::find_phone_media_copies,
+            phone_copies::save_phone_media_copy,
             browse_phone,
             save_phone_file,
             preview_phone_photo,
@@ -938,6 +1269,13 @@ fn main() {
             workflows::inspect_export_records,
             workflows::device_doctor,
             workflows::local_ai_advice,
+            investigation::list_local_investigation_models,
+            investigation::preview_investigation_plan,
+            model_profile::local_model_fit,
+            model_manager::inspect_local_models,
+            model_manager::pull_local_model,
+            model_manager::cancel_local_model_pull,
+            model_manager::delete_local_model,
             investigation::run_investigation,
             workflows::decrypt_whatsapp,
             workflows::verify_evidence,
@@ -977,6 +1315,8 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<workflows::MirrorSession>().stop_on_exit();
+                #[cfg(target_os = "macos")]
+                omnirecovery::android_usb::stop_private_usb();
             }
         });
 }
