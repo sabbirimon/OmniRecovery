@@ -65,7 +65,7 @@ fn check_receipts(receipts: &[Receipt]) -> Value {
 
 fn investigation_steps(image: bool, recover: bool) -> &'static [&'static str] {
     if image && recover {
-        &["deleted_filesystem_media", "validated_media"]
+        &["deleted_filesystem_files", "validated_media"]
     } else if image {
         &["validated_media", "fat32_deleted_at_offset_zero"]
     } else {
@@ -413,9 +413,9 @@ fn execute_inner(
                     Err(e) => json!({"status":"unavailable","reason":e.to_string()}),
                 }
             }
-            (Target::Image, "deleted_filesystem_media") if recover => {
+            (Target::Image, "deleted_filesystem_files") if recover => {
                 let path = image.ok_or("Select a disk image.")?;
-                match omnirecovery::recover_deleted_batch(path, stage.path(), "media", None, 512) {
+                match omnirecovery::recover_deleted_batch(path, stage.path(), "all", None, 512) {
                     Ok(report) => {
                         let available = report.volumes.iter().any(|v| v.engine != "none");
                         if report.recovered > 0
@@ -658,7 +658,7 @@ fixture['deleted_volume'](root/'deleted.dd',original)"#;
             .as_array()
             .unwrap()
             .iter()
-            .find(|c| c["check"] == "deleted_filesystem_media")
+            .find(|c| c["check"] == "deleted_filesystem_files")
             .unwrap();
         let data = folder
             .join(deleted["detail"]["output"].as_str().unwrap())

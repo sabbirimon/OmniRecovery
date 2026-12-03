@@ -1091,6 +1091,7 @@ function syncAgent(){
   if(agentTarget!=='image' && !phones.some(p=>phoneKey(p)===agentTarget))agentTarget='';
   picker.replaceChildren(new Option('Choose a source',''),new Option('Disk image · '+(selections.get('image')?.name || 'choose a file'),'image'),...phones.map(p=>new Option(p.name+' · '+p.target.slice(-6),phoneKey(p))));
   picker.value=agentTarget;
+  el('agent-shared-backup').hidden=!phones.some(p=>phoneKey(p)===agentTarget);
   const source = agentSourceIdentity();
   if (source !== displayedAgentSource) {
     displayedAgentSource = source;
@@ -1115,7 +1116,7 @@ function syncAgent(){
   else el('agent-model').removeAttribute('list');
   el('agent-model-note').hidden=provider==='standard';
   el('agent-connection').hidden=provider!=='compatible';
-  el('agent-method').textContent=agentTarget==='image'?(el('agent-save').checked?'Recovers media from deleted filesystem records across supported image partitions and checks validated signatures. Signature matches alone cannot establish deletion.':'Checks validated signatures and FAT32 deleted entries at offset zero. Enable saving copies for partition-aware deleted-media recovery.'):agentTarget?'Lists shared files and checks for hidden files, trash and encrypted filenames.':'Select the source to examine.';
+  el('agent-method').textContent=agentTarget==='image'?(el('agent-save').checked?'Recovers all available file types from deleted filesystem records, including documents, databases, video and audio. Also checks supported media signatures. Signature matches alone cannot establish deletion.':'Checks validated signatures and FAT32 deleted entries at offset zero. Enable saving copies to recover deleted files across supported partitions.'):agentTarget?'Checks shared files, hidden entries, trash and encrypted filenames. Choose Back up all shared files to preserve documents, videos and accessible app exports with hashes.':'Select the source to examine.';
 }
 function openAgent(key){agentTarget=key;syncAgent();showView('automation');}
 function indexDetectedPhone(phone) {
@@ -1146,6 +1147,10 @@ el('agent-list-models').addEventListener('click',()=>run('Finding local models�
   if(models.length && !el('agent-model').value.trim()) { el('agent-model').value=models[0].name; clearAgentPlan(); }
   status.textContent=models.length ? models.length+' installed. Choose a model in the Model ID field.' : 'No installed local models found.';
 }));
+el('agent-shared-backup').addEventListener('click',()=>{
+  const phone=agentPhones().find(p=>phoneKey(p)===agentTarget);
+  if(phone) capturePhoneCategory(phone,'shared');
+});
 el('agent-refresh').addEventListener('click',()=>run('Detecting phones…',async()=>{await loadPhones();syncAgent();}));
 el('agent-pick').addEventListener('click',()=>run('Choosing an image…',async()=>{
   const chosen=await invoke('pick_source',{slot:'image'}); if(chosen){agentTarget='image';setSelection('image',chosen,'image-name','Choose an image');resetScan();el('agent-result').textContent='';syncAgent();}

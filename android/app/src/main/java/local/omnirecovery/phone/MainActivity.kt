@@ -147,10 +147,10 @@ class MainActivity : Activity() {
         body.addView(verifyCard, row(top = 12))
 
         val backupCard = card("Create a phone file backup")
-        backupCard.addView(label("Back up selected items for desktop restore. The photo picker can include photos and videos from a connected provider.", 14f, MUTED), row(top = 4))
+        backupCard.addView(label("Select videos, documents, chat exports, or encrypted password-manager backups. The archive preserves the selected files and their SHA-256 hashes for desktop verification.", 14f, MUTED), row(top = 4))
         pickBackupMedia = action("Choose photos and videos", false) { chooseBackupMedia() }
         backupCard.addView(pickBackupMedia, row(top = 8))
-        pickBackupFiles = action("Choose local files", false) { chooseBackupFiles() }
+        pickBackupFiles = action("Choose files, chat exports or vault backups", false) { chooseBackupFiles() }
         backupCard.addView(pickBackupFiles, row(top = 8))
         backupSelection = label("No items selected.", 14f, MUTED).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE

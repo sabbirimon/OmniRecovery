@@ -41,15 +41,19 @@ fn device_doctor_reports_unauthorized_phone_and_selected_helper() -> io::Result<
     assert!(output.status.success());
     let report: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(report["devices"].as_array().unwrap().len(), 2);
-    assert!(report["helpers"][0]["selected"]
-        .as_str()
-        .unwrap()
-        .ends_with("/adb"));
+    assert!(
+        report["helpers"][0]["selected"]
+            .as_str()
+            .unwrap()
+            .ends_with("/adb")
+    );
     let checks = report["checks"].as_array().unwrap();
-    assert!(checks
-        .iter()
-        .any(|check| check["state"] == "action_required"
-            && check["explanation"].as_str().unwrap().contains("WAITING")));
+    assert!(
+        checks
+            .iter()
+            .any(|check| check["state"] == "action_required"
+                && check["explanation"].as_str().unwrap().contains("WAITING"))
+    );
     assert!(checks.iter().any(|check| check["state"] == "ready"
         && check["explanation"].as_str().unwrap().contains("READY")));
     let summary = cli(temp.path()).arg("device-doctor").output()?;
@@ -199,11 +203,13 @@ fn collects_and_verifies_three_usb_transports_and_rejects_unauthorized_devices()
         );
         let report: Value = serde_json::from_slice(&response.stdout)?;
         let capture = report["output"].as_str().unwrap();
-        assert!(cli(&bin)
-            .args(["verify-acquisition", capture])
-            .output()?
-            .status
-            .success());
+        assert!(
+            cli(&bin)
+                .args(["verify-acquisition", capture])
+                .output()?
+                .status
+                .success()
+        );
     }
     Ok(())
 }
@@ -264,14 +270,16 @@ fn device_service_checks_recovery_identity_and_wireless_tls_inventory() -> io::R
     let run = |args: &[&str]| cli(bin).args(args).output();
     let recovery: Value = serde_json::from_slice(&run(&["ios-recovery-status"])?.stdout)?;
     assert_eq!(recovery["mode"], "Recovery");
-    assert!(run(&[
-        "ios-enter-recovery",
-        "test-phone",
-        "--confirm-id",
-        "test-phone"
-    ])?
-    .status
-    .success());
+    assert!(
+        run(&[
+            "ios-enter-recovery",
+            "test-phone",
+            "--confirm-id",
+            "test-phone"
+        ])?
+        .status
+        .success()
+    );
     assert!(
         run(&["ios-exit-recovery", "0x1234", "--confirm-id", "0x1234"])?
             .status
@@ -293,12 +301,16 @@ fn device_service_checks_recovery_identity_and_wireless_tls_inventory() -> io::R
     let wifi: Value = serde_json::from_slice(&run(&["devices", "android-wireless"])?.stdout)?;
     assert_eq!(wifi.as_array().unwrap().len(), 1);
     assert_eq!(wifi[0]["model"], "Paired");
-    assert!(run(&["connect-android", "192.168.5.2:37099"])?
-        .status
-        .success());
-    assert!(!run(&["connect-android", "192.168.5.3:5555"])?
-        .status
-        .success());
+    assert!(
+        run(&["connect-android", "192.168.5.2:37099"])?
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["connect-android", "192.168.5.3:5555"])?
+            .status
+            .success()
+    );
     Ok(())
 }
 
@@ -534,8 +546,8 @@ fn live_phone_scans_can_run_concurrently_with_distinct_targets() -> io::Result<(
 }
 
 #[test]
-fn forensic_logical_phone_clones_track_source_coverage_and_verify_legacy_and_new_manifests(
-) -> io::Result<()> {
+fn forensic_logical_phone_clones_track_source_coverage_and_verify_legacy_and_new_manifests()
+-> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let bin = temp.path().join("helpers");
     let out = temp.path().join("captures");
@@ -720,21 +732,25 @@ fn finds_verified_android_copies_and_cache_signatures_in_selected_scope() -> io:
     assert!(items.iter().any(|v| v["media_kind"] == "jpeg"
         && v["signature_match"] == "header_and_trailer"
         && v["match_basis"] == "location"));
-    assert!(items
-        .iter()
-        .any(|v| v["media_kind"] == "iso_bmff" && v["signature_match"] == "header_only"));
+    assert!(
+        items
+            .iter()
+            .any(|v| v["media_kind"] == "iso_bmff" && v["signature_match"] == "header_only")
+    );
     assert_eq!(
         list(&["--sha256", &reference.sha256, "--bytes", &bytes])?["counts"]["exact_copies"],
         1
     );
-    assert!(!run(&[
-        "find-android-media-copies",
-        "TEST",
-        "--folder",
-        "Android/data"
-    ])?
-    .status
-    .success());
+    assert!(
+        !run(&[
+            "find-android-media-copies",
+            "TEST",
+            "--folder",
+            "Android/data"
+        ])?
+        .status
+        .success()
+    );
     assert_eq!(
         list(&["--folder", "Android/data/example.gallery/cache"])?["items"][0]["media_kind"],
         "jpeg"

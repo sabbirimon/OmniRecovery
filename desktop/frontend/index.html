@@ -560,6 +560,10 @@
 
       <section id="records-review" class="view" aria-labelledby="records-review-title" hidden>
         <header><h1 id="records-review-title">Artifact records</h1><p>Examine browser history, mobile records and SQLite exports.</p></header>
+        <section class="card"><h2>Recover chat history</h2><p>Choose a conversation export or an acquired database. The reader shows the records present in that source and records its SHA-256.</p>
+          <div class="actions"><button data-action data-record-route="whatsapp_export">WhatsApp</button><button data-action data-record-route="messenger_export">Messenger</button><button data-action data-record-route="telegram_export">Telegram</button><button data-action data-record-route="snapchat_export">Snapchat</button><button data-action data-record-route="chat_transcript">imo or other text transcript</button><button data-action data-record-route="android_sms">Android SMS</button><button data-action data-record-route="ios_sms">iPhone messages</button><button data-action data-record-route="android_calls">Android calls</button><button data-action data-record-route="ios_calls">iPhone calls</button></div>
+          <p class="muted">For imo, request your account info in Settings → Chats and unzip the download. The transcript reader accepts UTF-8 text files. For Snapchat, choose the saved chat history JSON from My Data.</p>
+        </section>
         <details class="card"><summary>Decrypt a WhatsApp backup</summary>
           <p class="muted">Choose a crypt12, crypt14, or crypt15 backup and its matching key file. This operation uses the separately installed wa-crypt-tools helper and saves a new SQLite database for review.</p>
           <div class="source-pair"><div><button data-action id="pick-chat-backup">Choose encrypted backup</button><p id="chat-backup-name" class="muted">No backup selected.</p></div><div><button data-action id="pick-chat-key">Choose key file</button><p id="chat-key-name" class="muted">No key selected.</p></div></div>
@@ -570,6 +574,9 @@
           <div class="section-top"><label>Export type<select id="record-kind">
             <option value="whatsapp_export">WhatsApp text export</option>
             <option value="whatsapp_database">WhatsApp SQLite database</option>
+            <option value="messenger_export">Messenger conversation JSON</option>
+            <option value="snapchat_export">Snapchat saved chat history JSON</option>
+            <option value="chat_transcript">imo or other app · UTF-8 text transcript</option>
             <option value="telegram_export">Telegram Desktop JSON export</option>
             <option value="android_sms">Android SMS database</option>
             <option value="android_calls">Android call database</option>
@@ -740,12 +747,13 @@
           <div class="source-pair" id="agent-connection" hidden><label>Chat completions URL<input id="agent-url" placeholder="http://127.0.0.1:1234/v1/chat/completions"></label><label>API token (optional)<input type="password" autocomplete="off" id="agent-token"></label></div>
           <p id="agent-method"></p><p id="agent-model-note" hidden>The planner orders the available checks. After a local Ollama investigation, the model uses result counts to coordinate approved tools or suggest follow-up checks. The desktop saves the evidence report and model review separately.</p>
           <div id="agent-plan-panel" hidden><button type="button" data-action id="agent-preview">Review checks</button><p id="agent-plan-note" role="status"></p><fieldset id="agent-approved" hidden><legend>Checks to run</legend></fieldset></div>
-          <label class="agent-recover"><input type="checkbox" id="agent-save"> Save copies of deleted-record and validated image media, or accessible phone trash candidates</label>
+          <label class="agent-recover"><input type="checkbox" id="agent-save"> Recover files from deleted records on a disk image, or save accessible files from phone trash</label>
           <fieldset id="agent-workers" hidden><legend>Allow tools for this run</legend>
             <label><input type="checkbox" id="agent-verify" disabled> Verify recovered copies against their recorded hashes</label>
             <label><input type="checkbox" id="agent-reference"> Look up a public recovery manual online</label>
             <p class="muted">The lookup sends a request for the manual. Case details stay on this computer.</p>
           </fieldset>
+          <div class="actions"><button type="button" data-action id="agent-shared-backup" hidden>Back up all shared files</button><button type="button" data-jump="records-review">Recover chat history and call records</button><button type="button" data-forensic-route="evidence-input">Verify account vault backup</button></div>
           <div class="actions"><button class="primary" data-action id="agent-run">Choose output and investigate</button></div><p id="agent-result" role="status"></p>
         </section>
         <section class="card">

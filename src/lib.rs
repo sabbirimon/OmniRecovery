@@ -1,6 +1,7 @@
 mod acquisition;
 mod ai;
 mod analysis_suite;
+mod chat_exports;
 pub mod composer;
 pub use analysis_suite::{ImageCheck, analyze_image_suite, analyze_mobile_export};
 pub mod android_media_history;
@@ -62,7 +63,8 @@ pub use acquisition::{
 };
 pub use ai::{
     AiTriage, InvestigationCounts, LocalModel, ai_connection_guidance, ai_triage,
-    installed_local_models, investigation_plan, local_investigation_review, local_models, local_worker_plan,
+    installed_local_models, investigation_plan, local_investigation_review, local_models,
+    local_worker_plan,
 };
 pub use android_wifi::{connect_android_wifi, pair_android_wifi};
 pub use artifacts::{ArtifactKind, ArtifactReport, inspect_artifact};

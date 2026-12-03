@@ -26,7 +26,7 @@ The local planner receives source-specific check names. The scanner executes the
 
 For another provider, select **Local or external chat completions endpoint** and enter a model ID and chat-completions URL. A loopback HTTP endpoint supports local compatible servers. An explicitly selected HTTPS endpoint receives the available check names and its optional API token when you request a model plan. Evidence and completed-job counts stay local. The separate **Explain an existing result** action uses Ollama with aggregate scan metrics or connection status codes.
 
-The scan-only image investigation checks validated signatures and deleted FAT32 entries at offset zero. When saving copies, the image plan can extract media identified by deleted filesystem records across detected partitions and check media signatures. The filesystem step reports unreadable volumes, skipped records and candidate hashes. Reused clusters may hold different content. For a custom sector offset, sector size, or extraction of other file types, use low-level recovery. Android phone checks inspect accessible shared files, including trash. Earlier backups and storage images are alternative sources when a file has been permanently deleted from a phone.
+The scan-only image investigation checks validated signatures and deleted FAT32 entries at offset zero. When saving copies, the image plan can extract all file types identified by deleted filesystem records across detected partitions and check media signatures. The filesystem step reports unreadable volumes, skipped records and candidate hashes. Reused clusters may hold different content. For a custom sector offset, sector size, or extraction of other file types, use low-level recovery. Android phone checks inspect accessible shared files, including trash. Earlier backups and storage images are alternative sources when a file has been permanently deleted from a phone.
 
 ## Type a workspace command
 
@@ -68,3 +68,9 @@ Sensitive operations have a separate human workflow. Autonomous work can continu
 ## Runtime boundaries
 
 The air-gap interface uses local IPC or stdio. Launch an approved model worker with no inherited secrets, network, filesystem authority beyond its signed model package, or access to unrelated jobs. A third-party agent launched outside that sandbox is a distinct egress risk and receives only the approved projection through the same gateway. A cloud model has no integration path in either government deployment profile. Lab integrations use short-lived authenticated workload credentials on the approved private segment. Both profiles enforce server-side quotas and audit outcomes when clients disconnect.
+
+## Chat history and account backups
+
+Select **AI investigation → Recover chat history and call records**. Open a WhatsApp text export or database, Messenger conversation JSON, Telegram Desktop JSON, Snapchat saved chat-history JSON, an Android SMS or call database, or an iPhone message or call database. The text transcript profile preserves numbered lines of an extracted UTF-8 transcript from imo or another app. Export results as JSON with their source SHA-256. Deleted or expired messages are available only when a supplied source still contains a record. For imo, request the account export in **Settings → Chats → Request Account Info**. [imo account export](https://imo.im/faq/Guide-of-requesting-account-info)
+
+The Android companion can archive user-selected documents, chat exports and encrypted vault backup files. Open the vault with its original password manager and the matching credentials. The desktop evidence integrity tool verifies its SHA-256.

@@ -289,8 +289,14 @@ mod tests {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(include_bytes!("../desktop/assets/demo.png"))
             .unwrap();
-        assert!(thumbnail(file.path()).unwrap().starts_with(&[0xff, 0xd8]));
-        file.as_file().set_len(5 * 1024 * 1024).unwrap();
-        assert!(thumbnail(file.path()).is_err());
+        let path = file.into_temp_path();
+        assert!(thumbnail(&path).unwrap().starts_with(&[0xff, 0xd8]));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(5 * 1024 * 1024)
+            .unwrap();
+        assert!(thumbnail(&path).is_err());
     }
 }

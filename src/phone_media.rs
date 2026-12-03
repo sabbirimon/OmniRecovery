@@ -328,6 +328,7 @@ pub fn recover_backup_media(
     serde_json::to_writer_pretty(&mut manifest, &report)?;
     manifest.write_all(b"\n")?;
     manifest.sync_all()?;
+    drop(manifest);
     let files = inventory(&data)?;
     for (hash, (name, size)) in &copies {
         if !files

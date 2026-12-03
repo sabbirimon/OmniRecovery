@@ -508,11 +508,11 @@ mod tests {
         png.extend_from_slice(END);
         png
     }
-    fn image(buf: &[u8]) -> NamedTempFile {
+    fn image(buf: &[u8]) -> tempfile::TempPath {
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(buf).unwrap();
         file.flush().unwrap();
-        file
+        file.into_temp_path()
     }
     fn layout(png: &[u8], head: usize, cut: usize, resume: usize) -> Vec<u8> {
         let mut bytes = vec![0x54; (resume + png.len() - cut).max(head + cut)];
@@ -526,7 +526,7 @@ mod tests {
         for (head, cut, resume) in [(1024, 1536, 4096), (8192, 1024, 0)] {
             let bytes = layout(&png, head, cut, resume);
             let disk = image(&bytes);
-            let r = reconstruct_fragmented_pngs(disk.path()).unwrap();
+            let r = reconstruct_fragmented_pngs(&disk).unwrap();
             assert!(!r.partial);
             assert_eq!(r.ambiguous, 0);
             assert_eq!(r.items.len(), 1);
@@ -545,7 +545,7 @@ mod tests {
             );
             assert_eq!(r.items[0].sha256, hex::encode(Sha256::digest(&png)));
             assert_eq!(r.items[0].bytes, png.len() as u64);
-            assert_eq!(std::fs::read(disk.path()).unwrap(), bytes);
+            assert_eq!(std::fs::read(&disk).unwrap(), bytes);
         }
     }
     #[test]
@@ -566,7 +566,7 @@ mod tests {
             layout(&bad_zlib, 0, 512, 1536),
         ] {
             let disk = image(&bytes);
-            let r = reconstruct_fragmented_pngs(disk.path()).unwrap();
+            let r = reconstruct_fragmented_pngs(&disk).unwrap();
             assert!(r.items.is_empty());
         }
     }
@@ -576,17 +576,11 @@ mod tests {
         let b = fixture(2, true);
         let mut bytes = layout(&a, 0, SECTOR, 2 * SECTOR);
         let disk = image(&bytes);
-        assert_eq!(
-            reconstruct_fragmented_pngs(disk.path())
-                .unwrap()
-                .items
-                .len(),
-            1
-        );
+        assert_eq!(reconstruct_fragmented_pngs(&disk).unwrap().items.len(), 1);
         bytes.resize(bytes.len().next_multiple_of(SECTOR) + SECTOR, 0x55);
         bytes.extend_from_slice(&b[SECTOR..]);
         let disk = image(&bytes);
-        let r = reconstruct_fragmented_pngs(disk.path()).unwrap();
+        let r = reconstruct_fragmented_pngs(&disk).unwrap();
         assert!(r.items.is_empty());
         assert_eq!(r.ambiguous, 1);
         for bounds in [
@@ -607,7 +601,7 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            let r = scan_with_bounds(disk.path(), bounds).unwrap();
+            let r = scan_with_bounds(&disk, bounds).unwrap();
             assert!(r.partial);
             assert!(r.items.is_empty());
         }

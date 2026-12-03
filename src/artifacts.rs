@@ -29,6 +29,9 @@ pub enum ArtifactKind {
     WhatsappExport,
     WhatsappDatabase,
     TelegramExport,
+    MessengerExport,
+    SnapchatExport,
+    ChatTranscript,
     CompanionInspection,
     AndroidRecoverySummary,
     PirogueMetadata,
@@ -119,6 +122,9 @@ fn query_for(kind: ArtifactKind) -> (&'static str, &'static str, &'static str) {
             "unix_milliseconds",
         ),
         ArtifactKind::WhatsappExport
+        | ArtifactKind::MessengerExport
+        | ArtifactKind::SnapchatExport
+        | ArtifactKind::ChatTranscript
         | ArtifactKind::TelegramExport
         | ArtifactKind::AfLogicalCsv
         | ArtifactKind::AndroidRecoverySummary
@@ -328,6 +334,9 @@ pub fn inspect_artifact(
         return Err(invalid("choose between 1 and 1,000 records"));
     }
     match kind {
+        ArtifactKind::MessengerExport
+        | ArtifactKind::SnapchatExport
+        | ArtifactKind::ChatTranscript => crate::chat_exports::inspect(path, kind, limit),
         ArtifactKind::WhatsappExport => whatsapp_records(path, limit),
         ArtifactKind::AfLogicalCsv
         | ArtifactKind::AndroidRecoverySummary
