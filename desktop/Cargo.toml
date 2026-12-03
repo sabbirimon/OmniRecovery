@@ -9,6 +9,7 @@ tauri-build = "2"
 
 [dependencies]
 base64 = "0.22"
+ed25519-dalek = "=2.2.0"
 getrandom = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false }

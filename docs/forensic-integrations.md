@@ -215,3 +215,11 @@ A deleted filesystem record can retain a filename after its content becomes unav
 ### Inspect conversations
 
 Open **Artifact records**, choose a chat profile and source, then **View conversations**. Search by participant or conversation, search messages, and page through the history. **Open saved chat report** reloads an OmniRecovery JSON records report. The viewer imports up to 20,000 records and marks partial imports. Dates and participants depend on the source. Plain transcripts preserve source lines.
+
+In the conversation viewer, group messages by conversation, participant, phone number, or source account ID. Participant names without stable identifiers stay scoped to their original conversation. Phone grouping recognizes punctuation differences and preserves local numbers without assuming a country. You can filter for attachments or replies. The viewer keeps the original conversation, record ID where supplied, and imported row number.
+
+### Desktop updates
+
+In Settings → Software updates, choose manual checks, daily checks, or daily checks with automatic download. Open the verified installer when ready. Windows opens Setup, macOS opens Installer, and Linux delegates the Debian package to the desktop package handler. Portable users can also download the new portable archive from the release page.
+
+For a new release, set `desktop/release-tag.txt` before building. Use `python3 desktop/scripts/sign-desktop-update.py --tag TAG --key PRIVATE_KEY_PATH --packages INSTALLER_DIRECTORY --output desktop-update.json` and upload the resulting file alongside all three installers to the matching GitHub release. The app checks release revisions numerically and verifies the publisher's Ed25519 signature, installer length and SHA-256. Back up the private signing key separately from the repository.

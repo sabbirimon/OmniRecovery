@@ -2557,6 +2557,7 @@ name = "omnirecovery-desktop"
 version = "0.3.17"
 dependencies = [
  "base64 0.22.1",
+ "ed25519-dalek",
  "futures-util",
  "getrandom 0.4.3",
  "omnirecovery",

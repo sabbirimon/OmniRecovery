@@ -21,6 +21,7 @@
   <script src="deleted-recovery.js" defer></script>
   <script src="workspace.js" defer></script>
   <script src="review-viewers.js" defer></script>
+  <script src="updates.js" defer></script>
   <script src="portable-files.js" defer></script>
   <script src="toolbox.js" defer></script>
   <script src="composer-directory.js" defer></script>
@@ -778,6 +779,8 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
 
       <section id="settings" class="view" aria-labelledby="settings-title" hidden>
         <header class="section-top"><div><h1 id="settings-title">Settings</h1><p>Set defaults for this OmniRecovery workspace.</p></div><button data-action id="reset-settings">Restore defaults</button></header>
+        <section class="card"><h2>Software updates</h2><div class="actions"><label>Desktop updates<select id="update-mode"><option value="manual">Check manually</option><option value="notify">Check daily</option><option value="download">Check daily and download verified updates</option></select></label><button id="update-check">Check for updates</button><button id="update-download" hidden>Download update</button><button id="update-install" hidden>Open verified installer</button></div><p role="status" id="update-status"></p></section>
+
         <form id="issue-form" class="card guide-card">
           <h2>Report a problem</h2>
           <p>Reports appear publicly in OmniRecovery’s GitHub Issues. Remove device identifiers, account details and private paths before sharing.</p>
@@ -944,7 +947,8 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
         </dialog>
         <dialog class="connection-dialog inspector-dialog" id="conversation-dialog" aria-labelledby="conversation-title">
           <header class="section-top"><div><h2 id="conversation-title">Conversation viewer</h2><p id="conversation-source"></p></div><button id="conversation-close">Close</button></header>
-          <div class="conversation-columns"><aside><label>Find conversation<input type="search" id="conversation-find" placeholder="Contact or username"></label><div id="conversation-list" aria-label="Conversations"></div></aside>
+          <div class="actions"><label>Group messages by<select id="chat-grouping"><option value="conversation">Conversation</option><option value="participant">Participant</option><option value="number">Phone number</option><option value="account">Account or handle ID</option></select></label><label>Show messages<select id="chat-record-filter"><option value="">All messages</option><option value="attachments">With attachment references</option><option value="replies">With reply references</option></select></label></div>
+          <div class="conversation-columns"><aside><label>Find group<input type="search" id="conversation-find" placeholder="Name, phone number or ID"></label><div id="conversation-list" aria-label="Conversations"></div></aside>
           <section><h3 id="conversation-name"></h3><label>Find in conversation<input type="search" id="message-find" placeholder="Message, sender or record ID"></label><p id="message-count"></p>
           <ol id="conversation-messages" class="inspector-rows"></ol><div class="actions"><button id="message-back">Previous messages</button><button id="message-next">Next messages</button></div></section></div>
         </dialog>

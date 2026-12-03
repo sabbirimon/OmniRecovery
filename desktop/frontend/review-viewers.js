@@ -176,6 +176,7 @@
     'snapchat_export',
     'chat_transcript',
   ]);
+  let openedReport = null;
   let threads = [],
     currentThread = null,
     messagePage = 0;
@@ -260,21 +261,9 @@
       throw Error(
         'Choose an exported OmniRecovery chat records report (up to 20,000 messages).',
       );
-    const groups = new Map();
-    for (const row of report.records) {
-      const [id, title] = conversationAddress(report.kind, row);
-      if (!groups.has(id))
-        groups.set(id, { title, members: new Set(), messages: [] });
-      const group = groups.get(id),
-        msg = messageFields(row, report.kind);
-      group.members.add(msg.sender);
-      group.messages.push(msg);
-    }
-    threads = [...groups.values()];
-    for (const t of threads) {
-      if (t.messages.every((m) => m.order !== null))
-        t.messages.sort((a, b) => a.order - b.order);
-    }
+    openedReport = report;
+    el('chat-grouping').value = 'conversation';
+    el('chat-record-filter').value = '';
     el('conversation-source').textContent =
       source +
       ' · ' +
@@ -284,11 +273,135 @@
       (report.source_sha256 ? ' · Source SHA-256 ' + report.source_sha256 : '');
     el('conversation-find').value = '';
     el('message-find').value = '';
-    currentThread = threads[0] || null;
-    messagePage = 0;
-    renderThreads();
+    groupMessages();
     el('conversation-dialog').showModal();
   }
+  // Keep display-only identities scoped to their thread. Stable IDs can span threads
+  // within this report. Raw values remain available on the original record.
+  function messageGroups(mode, kind, row, threadKey, title) {
+    if (mode === 'conversation') return [[threadKey, title]];
+    const groups = new Map();
+    const sms = kind === 'android_sms' || kind === 'ios_sms';
+    const add = (key, label) =>
+      groups.set(JSON.stringify([kind, key]), String(label));
+    const withValue = (value) =>
+      value !== undefined && value !== null && String(value).trim() !== '';
+    const participants = sms ? [row.party] : [row.sender, row.from, row.to];
+    const ids = [row.sender_id];
+    if (
+      kind === 'ios_sms' &&
+      withValue(row.party_id) &&
+      Number(row.party_id) > 0
+    )
+      ids.push('Handle ' + row.party_id);
+    if (kind === 'whatsapp_database') {
+      for (const value of [
+        row.sender,
+        row.conversation_id,
+        row.conversation,
+        row.conversation_address,
+      ]) {
+        if (typeof value === 'string' && value.includes('@')) ids.push(value);
+      }
+    }
+    if (kind === 'snapchat_export') ids.push(row.from, row.to);
+    if (mode === 'participant') {
+      if (sms && withValue(row.party)) add(['address', row.party], row.party);
+      else if (sms && withValue(row.party_id) && Number(row.party_id) > 0)
+        add(['handle', row.party_id], 'Handle ' + row.party_id);
+      else if (withValue(row.sender_id))
+        add(
+          ['sender', row.sender_id],
+          row.sender ? row.sender + ' · ' + row.sender_id : row.sender_id,
+        );
+      else
+        for (const person of participants.filter(withValue)) {
+          const stable =
+            kind === 'snapchat_export' ||
+            (kind === 'whatsapp_database' && String(person).includes('@'));
+          add(
+            stable ? ['account', person] : ['display', threadKey, person],
+            stable ? person : person + ' · ' + title,
+          );
+        }
+    } else if (mode === 'account') {
+      for (const id of ids.filter(withValue)) add(['account', id], id);
+    } else if (mode === 'number') {
+      for (const val of [...participants, ...ids].filter(withValue)) {
+        const raw = String(val).trim();
+        const jid = raw.match(/^(\d{3,15})@(?:s\.whatsapp\.net|c\.us)$/i);
+        if (
+          !jid &&
+          ((!sms && !raw.startsWith('+')) || !/^\+?[0-9() .-]+$/.test(raw))
+        )
+          continue;
+        const number = jid ? '+' + jid[1] : raw.replace(/[() .-]/g, '');
+        if (!/^\+?\d{3,15}$/.test(number)) continue;
+        add(['number', number], number);
+      }
+    }
+    if (!groups.size)
+      add(
+        ['unavailable', threadKey],
+        {
+          participant: 'Unknown participant',
+          number: 'No recorded number',
+          account: 'No recorded account ID',
+        }[mode] +
+          ' · ' +
+          title,
+      );
+    return [...groups];
+  }
+  function groupMessages() {
+    const { kind, records } = openedReport;
+    const mode = el('chat-grouping').value;
+    const groups = new Map();
+    for (const [index, row] of records.entries()) {
+      const [threadKey, title] = conversationAddress(kind, row);
+      const msg = messageFields(row, kind);
+      msg.threadTitle = title;
+      msg.sourceRow = index + 1;
+      msg.account = row.sender_id ?? null;
+      msg.attachment =
+        row.attachment_reference ||
+        (row.attachment_count
+          ? String(row.attachment_count) + ' attached'
+          : '');
+      for (const [key, label] of messageGroups(
+        mode,
+        kind,
+        row,
+        threadKey,
+        title,
+      )) {
+        if (!groups.has(key))
+          groups.set(key, { title: label, members: new Set(), messages: [] });
+        const group = groups.get(key);
+        for (const value of [
+          msg.sender,
+          row.sender_id,
+          row.party,
+          row.from,
+          row.to,
+        ])
+          if (value != null) group.members.add(String(value));
+        group.messages.push(msg);
+      }
+    }
+    threads = [...groups.values()];
+    for (const group of threads)
+      if (group.messages.every((m) => m.order !== null))
+        group.messages.sort((a, b) => a.order - b.order);
+    currentThread = null;
+    messagePage = 0;
+    renderThreads();
+  }
+  el('chat-grouping').onchange = groupMessages;
+  el('chat-record-filter').onchange = () => {
+    messagePage = 0;
+    renderMessages();
+  };
   function renderThreads() {
     const query = el('conversation-find').value.toLocaleLowerCase();
     const list = threads.filter((t) =>
@@ -319,10 +432,18 @@
   }
   function renderMessages() {
     const q = el('message-find').value.trim().toLocaleLowerCase();
+    const filter = el('chat-record-filter').value;
     const messages = (currentThread?.messages || []).filter(
       (m) =>
-        !q ||
-        [m.sender, m.body, m.id].join(' ').toLocaleLowerCase().includes(q),
+        (!filter ||
+          (filter === 'attachments'
+            ? Boolean(m.attachment)
+            : m.reply != null)) &&
+        (!q ||
+          [m.sender, m.account, m.body, m.id, m.attachment]
+            .join(' ')
+            .toLocaleLowerCase()
+            .includes(q)),
     );
     const start = messagePage * pageLength;
     el('conversation-name').textContent =
@@ -346,6 +467,10 @@
             'small',
             [
               m.stamp,
+              el('chat-grouping').value !== 'conversation' ? m.threadTitle : '',
+              m.account != null ? 'Account ' + m.account : '',
+              m.attachment ? 'Attachment ' + m.attachment : '',
+              'Source row ' + m.sourceRow,
               m.id != null ? 'Record ' + m.id : '',
               m.reply != null ? 'Reply to ' + m.reply : '',
             ]
@@ -376,6 +501,7 @@
   };
   el('conversation-close').onclick = () => el('conversation-dialog').close();
   el('conversation-dialog').onclose = () => {
+    openedReport = null;
     threads = [];
     currentThread = null;
     el('conversation-list').replaceChildren();

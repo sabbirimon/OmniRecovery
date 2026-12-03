@@ -11,8 +11,9 @@ fixture += """
 const previous = window.__TAURI__.core.invoke;
 window.__TAURI__.core.invoke = async (name, args) => {
   if (!['select_deleted_image','run_deleted_recovery','save_review_selection',
-        'close_scan_review','inspect_export_records'].includes(name)) return previous(name,args);
+        'close_scan_review','inspect_export_records','desktop_update'].includes(name)) return previous(name,args);
   calls.push({name,args});
+  if(name==='desktop_update')return {state:({check:'available',download:'downloaded',install:'opened'})[args.action],installed:'v0.3.17-r12',tag:'v0.3.17-r13',bytes:4096};
   if(name==='select_deleted_image') return {name:'card.img',bytes:4096};
   if(name==='run_deleted_recovery') return {source:'card.img',token:'scan1',partial:true,
     items:Array.from({length:102},(_,i)=>({name:'Image '+i,bytes:8,recoverable:i!==101,
@@ -25,6 +26,7 @@ window.__TAURI__.core.invoke = async (name, args) => {
   };
 };
 """
+expect.set_options(timeout=30000)
 with sync_playwright() as runner:
     browser = runner.chromium.launch(executable_path=os.environ.get("CHROME_BIN"))
     page = browser.new_page()
@@ -69,6 +71,47 @@ with sync_playwright() as runner:
     q("#conversation-find").fill("example user")
     expect(q("#conversation-messages")).to_contain_text("Reply to 11")
     expect(q("#conversation-messages p")).to_have_text("<script>Read as text</script>")
+    q("#conversation-close").click()
+    report={"kind":"telegram_export","records":[
+        {"conversation_id":1,"conversation":"Room A","id":5,"sender":"Alex","sender_id":"user42","text":"First","attachment_reference":"photo.jpg"},
+        {"conversation_id":2,"conversation":"Room B","id":5,"sender":"Alex","sender_id":"user77","text":"Other Alex"},
+        {"conversation_id":2,"conversation":"Room B","id":6,"sender":"Alex","sender_id":"user42","text":"Reply","reply_to_message_id":5}]}
+    def reopen(report):
+        q("#load-chat-report").set_input_files({"name":"fixture.json","mimeType":"application/json",
+                                                "buffer":json.dumps(report).encode()})
+    reopen(report)
+    q("#chat-grouping").select_option("participant")
+    expect(q("#conversation-list button")).to_have_count(2)
+    q("#conversation-list button").filter(has_text="user42").click()
+    expect(q("#message-count")).to_contain_text("of 2")
+    expect(q("#conversation-messages")).to_contain_text("Room A")
+    expect(q("#conversation-messages")).to_contain_text("Room B")
+    q("#chat-record-filter").select_option("attachments")
+    expect(q("#conversation-messages p")).to_have_text("First")
+    q("#chat-record-filter").select_option("replies")
+    expect(q("#conversation-messages p")).to_have_text("Reply")
+    q("#chat-grouping").select_option("account")
+    expect(q("#conversation-list button")).to_have_count(2)
+    q("#conversation-close").click()
+    reopen({"kind":"android_sms","records":[
+        {"party":"+1 (202) 555-0101","direction":1,"text":"Incoming"},
+        {"party":"+1-202-555-0101","direction":2,"text":"Outgoing"},
+        {"party":"2025550101","direction":1,"text":"Local number"},
+        {"party":"Bank","direction":1,"text":"Short name"}]})
+    q("#chat-grouping").select_option("number")
+    expect(q("#conversation-list button")).to_have_count(3)
+    q("#conversation-list button").filter(has_text="+12025550101").click()
+    expect(q("#conversation-messages p")).to_have_count(2)
+    expect(q("#conversation-messages")).to_contain_text("Device owner")
+    q("#conversation-close").click()
+    q("[data-view=settings]").click()
+    q("#update-check").click()
+    expect(q("#update-status")).to_contain_text("r13 is available")
+    q("#update-download").click()
+    expect(q("#update-install")).to_be_visible()
+    q("#update-install").click()
+    expect(q("#update-status")).to_contain_text("has opened")
+    assert page.evaluate("calls.filter(c=>c.name==='desktop_update').at(-1).args.expectedTag")=="v0.3.17-r13"
     assert not errors, errors
     browser.close()
 print("Scan review, selected export, long conversation paging and saved report reopening passed.")

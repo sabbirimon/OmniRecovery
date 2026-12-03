@@ -15,6 +15,7 @@ mod records;
 mod scan_review;
 mod security;
 mod tool_window;
+mod updates;
 mod workflows;
 
 use std::collections::HashMap;
@@ -1220,6 +1221,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             issue_report::issue_report,
+            updates::desktop_update,
             tool_window::tool_startup,
             tool_window::open_tool_window,
             tool_window::open_phone_window,

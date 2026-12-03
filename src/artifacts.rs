@@ -227,7 +227,7 @@ fn sqlite_records(path: &Path, kind: ArtifactKind, limit: usize) -> io::Result<A
             if table == "message" && has_table("chat") && has_table("jid") =>
         {
             Some(
-                "SELECT m._id AS id,m.timestamp AS time,m.chat_row_id AS conversation_id,coalesce(nullif(c.subject,''),j.raw_string) AS conversation,s.raw_string AS sender,m.from_me AS outgoing,substr(m.text_data,1,4096) AS text FROM main.message m LEFT JOIN main.chat c ON c._id=m.chat_row_id LEFT JOIN main.jid j ON j._id=c.jid_row_id LEFT JOIN main.jid s ON s._id=m.sender_jid_row_id ORDER BY m.timestamp,m._id LIMIT ?1",
+                "SELECT m._id AS id,m.timestamp AS time,m.chat_row_id AS conversation_id,coalesce(nullif(c.subject,''),j.raw_string) AS conversation,j.raw_string AS conversation_address,s.raw_string AS sender,m.from_me AS outgoing,substr(m.text_data,1,4096) AS text FROM main.message m LEFT JOIN main.chat c ON c._id=m.chat_row_id LEFT JOIN main.jid j ON j._id=c.jid_row_id LEFT JOIN main.jid s ON s._id=m.sender_jid_row_id ORDER BY m.timestamp,m._id LIMIT ?1",
             )
         }
         _ => None,

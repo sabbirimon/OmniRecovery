@@ -55,8 +55,13 @@ try {
     $report.windowsPortableDevices = $pnp.Count
     $adbPath = Join-Path $PackageRoot 'scrcpy\adb.exe'
     if (Test-Path -LiteralPath $adbPath) {
-        $adbOutput = & $adbPath devices -l 2>$null
-        $report.adbExit = $LASTEXITCODE
+        $previousPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $adbOutput = & $adbPath devices -l 2>$null
+            $report.adbExit = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $previousPreference }
+        if ($report.adbExit -ne 0) { throw "ADB enumeration exited with status $($report.adbExit)." }
         $report.adbAuthorized = @($adbOutput | Where-Object { $_ -match '^\S+\s+device(\s|$)' }).Count
         $report.adbUnauthorized = @($adbOutput | Where-Object { $_ -match '^\S+\s+unauthorized(\s|$)' }).Count
     }
