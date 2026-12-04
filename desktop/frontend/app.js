@@ -80,6 +80,13 @@ function pick(button, slot, label, reset) {
   }));
 }
 
+document.getElementById('donate-shortcut').addEventListener('click', () => {
+  showView('settings');
+  const title = document.getElementById('about-app-title');
+  title.scrollIntoView({block:'start'});
+  title.focus({preventScroll:true});
+});
+
 function showView(id) {
     for (const view of document.querySelectorAll('.view')) view.hidden = view.id !== id;
     const navView = id.startsWith('service-') ? 'service' : id;

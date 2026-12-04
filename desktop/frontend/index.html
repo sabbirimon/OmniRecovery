@@ -60,6 +60,7 @@
         <button class="nav-button" data-view="automation"><span class="nav-icon" data-icon="automation" aria-hidden="true"></span><span class="nav-label">AI investigation</span></button>
         <button class="nav-button" data-view="settings"><span class="nav-icon" data-icon="settings" aria-hidden="true"></span><span class="nav-label">Settings</span></button>
       </nav>
+      <div class="donate-bar"><button type="button" class="donate-shortcut" id="donate-shortcut">Donate</button></div>
       <div class="sidebar-footer"><span class="offline-dot"></span>Local workspace <span class="version">0.3.17</span></div>
     </aside>
 
@@ -782,7 +783,7 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
         <section class="card"><h2>Software updates</h2><div class="actions"><label>Desktop updates<select id="update-mode"><option value="manual">Check manually</option><option value="notify">Check daily</option><option value="download">Check daily and download verified updates</option></select></label><button id="update-check">Check for updates</button><button id="update-download" hidden>Download update</button><button id="update-install" hidden>Open verified installer</button></div><p role="status" id="update-status"></p></section>
 
         <section class="card about-app" aria-labelledby="about-app-title">
-          <h2 id="about-app-title">About OmniRecovery</h2>
+          <h2 id="about-app-title" tabindex="-1">About OmniRecovery</h2>
           <div class="about-donation">
             <img src="donation-qr.gif" width="144" height="144" alt="BNB Smart Chain receive address QR code">
             <div>

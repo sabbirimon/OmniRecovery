@@ -974,3 +974,9 @@ button.primary-workflow[data-action]:hover {border-color:#32887d}
 #donate-status:empty {display:none}
 .about-sponsorship {display:grid;justify-items:start;gap:8px;margin-top:14px}
 .donation-address {overflow-wrap:anywhere;user-select:all}
+
+.donate-shortcut {padding:4px 10px;border:1px solid currentColor;border-radius:6px;background:transparent;color:var(--mint,#94edca);font:inherit;font-weight:600;cursor:pointer}
+.donate-shortcut:hover {background:#94edca1a}
+#about-app-title {scroll-margin-top:12px}
+.donate-bar {padding:8px 0;border-top:1px solid #89a5bf44}
+.donate-bar .donate-shortcut {width:100%;padding-block:6px}
