@@ -62,3 +62,22 @@
     finally { buttons.forEach(button => { button.disabled = false; }); }
   };
 })();
+
+(() => {
+  const status = document.getElementById('donate-status');
+  document.getElementById('sponsor-open').addEventListener('click', async () => {
+    status.textContent = '';
+    const title = 'Sponsorship offer';
+    const body = 'What can you offer?\n\nHow could it help the project?\n';
+    try {
+      if (window.omni) {
+        const reply = await window.omni.issueReport('browser', title, body);
+        if (!reply.ok) throw new Error(reply.error);
+      } else {
+        await window.__TAURI__.core.invoke('issue_report', {action:'browser', title, body});
+      }
+    } catch (error) {
+      status.textContent = error.message || String(error);
+    }
+  });
+})();

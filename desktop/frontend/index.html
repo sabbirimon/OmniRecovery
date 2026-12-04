@@ -781,6 +781,25 @@ omnirecovery-cli scan /path/to/capture.dd --storage memory-card</pre><p class="m
         <header class="section-top"><div><h1 id="settings-title">Settings</h1><p>Set defaults for this OmniRecovery workspace.</p></div><button data-action id="reset-settings">Restore defaults</button></header>
         <section class="card"><h2>Software updates</h2><div class="actions"><label>Desktop updates<select id="update-mode"><option value="manual">Check manually</option><option value="notify">Check daily</option><option value="download">Check daily and download verified updates</option></select></label><button id="update-check">Check for updates</button><button id="update-download" hidden>Download update</button><button id="update-install" hidden>Open verified installer</button></div><p role="status" id="update-status"></p></section>
 
+        <section class="card about-app" aria-labelledby="about-app-title">
+          <h2 id="about-app-title">About OmniRecovery</h2>
+          <div class="about-donation">
+            <img src="donation-qr.gif" width="144" height="144" alt="BNB Smart Chain receive address QR code">
+            <div>
+              <h3>Donate BNB</h3>
+              <p>Send BNB on BNB Smart Chain (BEP-20).</p>
+              <p><code class="donation-address">0x62d9Ef786555B59c218498B4ea94419951419A71</code></p>
+            </div>
+          </div>
+          <div class="about-sponsorship">
+            <h3>Hardware and compute sponsorship</h3>
+            <p>Offer test phones, adapters, lab hardware, GPU time, or AI and cloud credits.</p>
+            <button type="button" class="button secondary" id="sponsor-open">Draft a sponsorship offer on GitHub</button>
+            <p>GitHub issues are public. Keep voucher codes, account details, and shipping addresses private.</p>
+          </div>
+          <p id="donate-status" role="status"></p>
+        </section>
+
         <form id="issue-form" class="card guide-card">
           <h2>Report a problem</h2>
           <p>Reports appear publicly in OmniRecovery’s GitHub Issues. Remove device identifiers, account details and private paths before sharing.</p>

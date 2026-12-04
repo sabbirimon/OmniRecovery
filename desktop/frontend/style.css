@@ -967,3 +967,10 @@ button.primary-workflow[data-action]:hover {border-color:#32887d}
 #conversation-messages p { white-space:pre-wrap; overflow-wrap:anywhere; margin:.35rem 0 0; }
 .report-loader input { max-width:15rem; }
 @media(max-width:650px){.conversation-columns{grid-template-columns:1fr}#conversation-list{max-height:16vh}}
+
+.about-donation {display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin-top:12px}
+.about-donation img {width:144px;height:144px;image-rendering:pixelated;background:white;border-radius:6px}
+.about-donation p {margin-top:8px}
+#donate-status:empty {display:none}
+.about-sponsorship {display:grid;justify-items:start;gap:8px;margin-top:14px}
+.donation-address {overflow-wrap:anywhere;user-select:all}

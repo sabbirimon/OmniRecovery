@@ -127,6 +127,17 @@ See the [Android recovery workflow](docs/android-recovery.md) for supported inpu
 | [Validation plan](docs/validation.md) | Ground truth, release gates, failure injection, fuzzing and benchmarking |
 | [Roadmap and build plan](docs/roadmap.md) | Monorepo layout, phased deliverables and review decisions |
 
+## Support OmniRecovery
+
+Contributions support device compatibility testing, release maintenance, and recovery documentation. [Offer hardware or compute credits](https://github.com/sabbirimon/OmniRecovery/issues/new?title=Sponsorship%20offer)
+
+
+### Donate BNB
+
+Send **BNB on BNB Smart Chain (BEP-20)** to `0x62d9Ef786555B59c218498B4ea94419951419A71`.
+
+![QR code for the BNB Smart Chain receive address](desktop/frontend/donation-qr.gif)
+
 ## Authorized use
 
 Work only with data and devices you have permission to examine. Before acquisition, record the legal basis or consent, acquisition scope and handling restrictions under a case number. Store the supporting materials in the restricted case record. Device credentials belong in the trusted operator interface. A laboratory should qualify its exact hardware, software and procedures on known-answer cases before relying on results in an examination.
