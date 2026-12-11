@@ -80,6 +80,21 @@ The macOS app includes `/Applications/OmniRecovery.app/Contents/MacOS/omnirecove
 
 From source, with Rustup available, build using `cargo build --release --locked`. The CLI accepts readable images and exports and can collect through a selected local USB helper. Use synthetic fixtures during development.
 
+To build everything the product ships — the CLI, the Rust test suite, the macOS `.app` and
+`.dmg`, and the Android phone APK — use the single build script:
+
+```sh
+./build-all.sh              # everything
+./build-all.sh cli          # CLI and tests only
+./build-all.sh desktop      # CLI and the Tauri desktop app
+./build-all.sh android      # the Android phone app only
+./build-all.sh clean        # remove build outputs first, then build
+```
+
+The script needs Rust 1.99.1 with the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets
+installed (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`), Node.js for the
+embedded-UI check, and the Android SDK for the Gradle stage.
+
 ```sh
 ./target/release/omnirecovery scan userdata.img
 ./target/release/omnirecovery scan sd-card.dd --storage memory-card
